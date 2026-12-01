@@ -30,7 +30,7 @@ aside{display:grid;gap:14px}.card{padding:16px 18px}.card p{margin:8px 0 0;color
 <g id="diagram"></g><g id="handles"></g>
 </svg></div>
 <div class="legend" id="legend"></div>
-<div class="hint">ひもの好きな場所をつかんでドラッグ。キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。</div>
+<div class="hint" id="dragHint"></div>
 </section>
 <aside>
 <section class="card"><h2>いまの図</h2><div class="formula" id="word" aria-label="組みひもの式"></div><div class="stats"><div class="stat">交差の数<strong id="crossings"></strong></div><div class="stat" id="componentsWrap"><span id="componentsLabel"></span><strong id="components"></strong></div></div><p id="explanation"></p></section>
@@ -52,6 +52,7 @@ const boardWidth = 720;
 const boardHeight = 470;
 const grabRadius = 112;
 const samples = 384;
+const sampleHeight = (bottomY - topY) / samples;
 const deformation = [];
 const markers = [.18, .5, .82];
 const titles = {braid: '組みひもの変形', knot: '三葉結び目', link: 'ホップリンク'};
@@ -121,15 +122,39 @@ function deform(point, {x, y, dx, dy}) {
   const local = falloff(offsetX * offsetX + offsetY * offsetY);
   const edge = Math.min(1, point.x / 24, (boardWidth - point.x) / 24,
     point.y / 24, (boardHeight - point.y) / 24);
-  if (mode === 'braid') {
-    // Height depends only on the original height, so every strand stays
-    // monotone between the two fixed rails.
-    const rail = Math.min(1, (point.y - topY) / 28, (bottomY - point.y) / 28);
-    point.x += dx * local * rail * edge;
-    point.y += dy * falloff(offsetY * offsetY) * rail;
-  } else {
-    point.x += dx * local * edge;
-    point.y += dy * local * edge;
+  point.x += dx * local * edge;
+  point.y += dy * local * edge;
+}
+
+function deformStrand({strands, reference, mobility}, {x, y, dx, dy, strand}) {
+  const rope = strands[strand];
+  const previous = rope.map(point => point.x);
+  for (let i = 1; i < samples; i++) {
+    const point = rope[i];
+    if (!mobility[strand][i]) continue;
+    const distance = (previous[i] - x) ** 2 + (point.y - y) ** 2;
+    const weight = falloff(distance) * mobility[strand][i];
+    if (!weight) continue;
+    // All strands share the same sample heights. Reparameterize the selected
+    // strand vertically, then bound its x between its current neighbors.
+    const source = Math.max(0, Math.min(samples, i - dy * weight / sampleHeight));
+    const j = Math.min(samples - 1, Math.floor(source));
+    const target = mix(previous[j], previous[j + 1], source - j) + dx * weight;
+    let min = 16;
+    let max = boardWidth - 16;
+    for (let other = 0; other < strands.length; other++) {
+      if (other === strand) continue;
+      const gap = reference[other][i] - reference[strand][i];
+      const margin = Math.min(7, Math.abs(gap) / 3);
+      const neighbor = strands[other][i].x;
+      if (gap > 0) max = Math.min(max, neighbor - margin);
+      else if (gap < 0) min = Math.max(min, neighbor + margin);
+      else {
+        min = Math.max(min, neighbor);
+        max = Math.min(max, neighbor);
+      }
+    }
+    point.x = Math.max(min, Math.min(max, target));
   }
 }
 
@@ -209,6 +234,7 @@ function draw() {
   });
 
   const bridges = [];
+  const anchors = strands.map(() => [0, samples]);
   for (let a = 0; a < count(); a++) {
     for (let b = a + 1; b < count(); b++) {
       let previous = strands[a][0].x - strands[b][0].x;
@@ -219,6 +245,9 @@ function draw() {
           const row = Math.min(left.length - 1, Math.floor(root * left.length));
           const over = mode === 'braid' ? a : left.overs[row];
           bridges.push({root, over});
+          // Keep the segment containing each crossing fixed on both strands.
+          anchors[a].push(i - 1, i);
+          anchors[b].push(i - 1, i);
         }
         previous = gap;
       }
@@ -227,11 +256,13 @@ function draw() {
   $('crossings').textContent = bridges.length;
   // In both braid lessons, a lower starting index has greater depth.
   if (mode === 'braid') bridges.sort((a, b) => b.over - a.over);
+  const frontRopes = [];
   for (const {root, over} of bridges) {
     const start = Math.max(0, Math.floor((root - .035) * samples));
     const end = Math.min(samples, Math.ceil((root + .035) * samples));
-    paths.push({points:strands[over].slice(start, end + 1),
-      strokes:[stroke(paper, 16), stroke(color(over), 7)]});
+    const points = strands[over].slice(start, end + 1);
+    paths.push({points, strokes:[stroke(paper, 16), stroke(color(over), 7)]});
+    frontRopes.unshift({points, strand:over});
   }
 
   if (mode === 'braid') {
@@ -244,10 +275,19 @@ function draw() {
   const middle = mode === 'braid' ? Math.floor(count() / 2) : 0;
   const controls = markers.map(t => strands[middle][Math.round(t * samples)]);
   const points = ropes.flat();
+  const braid = mode === 'braid' ? {
+    strands,
+    reference: strands.map(rope => rope.map(point => point.x)),
+    mobility: strands.map((rope, strand) => rope.map((_, i) => {
+      const distance = Math.min(...anchors[strand].map(anchor => Math.abs(i - anchor)));
+      return smooth(Math.min(1, distance * sampleHeight / 18));
+    }))
+  } : null;
   for (const step of deformation) {
-    for (const point of points) deform(point, step);
+    if (braid) deformStrand(braid, step);
+    else for (const point of points) deform(point, step);
   }
-  drawing = {points, paths, ropes, controls};
+  drawing = {points, paths, ropes, controls, braid, frontRopes, controlStrand:middle};
   paint();
 }
 
@@ -268,8 +308,12 @@ function update() {
   }
   $('components').textContent = mode === 'braid' ? count() : components;
   $('explanation').textContent = mode === 'braid'
-    ? '両端を固定しています。交差の切れ目は、奥を通るひもを表します。'
+    ? '両端と交差を固定して、つかんだひもだけを曲げられます。切れ目は奥を通るひもを表します。'
     : '図の右側で同じ位置にある上下の端を結んでいます。';
+  $('dragHint').textContent = (mode === 'braid'
+    ? '動かしたいひもを直接つかんでドラッグ。'
+    : 'ひもの好きな場所をつかんでドラッグ。') +
+    'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
   $('relations').hidden = mode !== 'braid';
   $('closure').hidden = mode === 'braid';
   $('closureText').textContent = mode === 'knot'
@@ -304,42 +348,68 @@ function reset() {
   update();
 }
 
-function closestPoint({x, y}, tolerance) {
+function closestOnRope(rope, {x, y}, best) {
   let nearest = null;
-  let best = tolerance * tolerance;
-  for (const rope of drawing.ropes) {
-    for (let i = 1; i < rope.length; i++) {
-      const a = rope[i - 1];
-      const b = rope[i];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const lengthSquared = dx * dx + dy * dy;
-      const t = lengthSquared
-        ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / lengthSquared))
-        : 0;
-      const nearX = a.x + t * dx;
-      const nearY = a.y + t * dy;
-      const distanceSquared = (nearX - x) ** 2 + (nearY - y) ** 2;
-      if (distanceSquared < best) {
-        nearest = {x: nearX, y: nearY};
-        best = distanceSquared;
-      }
+  for (let i = 1; i < rope.length; i++) {
+    const a = rope[i - 1];
+    const b = rope[i];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lengthSquared = dx * dx + dy * dy;
+    const t = lengthSquared
+      ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / lengthSquared))
+      : 0;
+    const nearX = a.x + t * dx;
+    const nearY = a.y + t * dy;
+    const distanceSquared = (nearX - x) ** 2 + (nearY - y) ** 2;
+    if (distanceSquared < best) {
+      nearest = {x:nearX, y:nearY, distanceSquared};
+      best = distanceSquared;
     }
   }
-  if (mode === 'braid' && nearest && (nearest.y === topY || nearest.y === bottomY)) return null;
+  return nearest;
+}
+
+function closestPoint(pointer, tolerance) {
+  if (drawing.braid) {
+    // Hit the visible over-strand first where the two strands overlap.
+    for (const {points, strand} of drawing.frontRopes) {
+      const hit = closestOnRope(points, pointer, 4 ** 2);
+      if (hit) return {...hit, strand};
+    }
+  }
+  let nearest = null;
+  let best = tolerance ** 2;
+  drawing.ropes.forEach((rope, strand) => {
+    const hit = closestOnRope(rope, pointer, best);
+    if (!hit) return;
+    nearest = {...hit, strand};
+    best = hit.distanceSquared;
+  });
+  if (drawing.braid && nearest && (nearest.y === topY || nearest.y === bottomY)) return null;
   return nearest;
 }
 
 function move(center, dx, dy) {
   const distance = Math.hypot(dx, dy);
-  if (!distance) return;
-  // Short steps keep each displacement injective, even for a fast drag.
+  if (!distance || moving) return;
   const steps = Math.ceil(distance / 12);
   for (let i = 0; i < steps; i++) {
-    const step = {x: center.x, y: center.y, dx: dx / steps, dy: dy / steps};
+    const step = {x:center.x, y:center.y, dx:dx / steps, dy:dy / steps, strand:center.strand};
     deformation.push(step);
-    for (const point of drawing.points) deform(point, step);
-    deform(center, step);
+    if (drawing.braid) {
+      deformStrand(drawing.braid, step);
+      const rope = drawing.braid.strands[center.strand];
+      const next = Math.max(0, Math.min(samples, (center.y + step.dy - topY) / sampleHeight));
+      const j = Math.min(samples - 1, Math.floor(next));
+      center.x = mix(rope[j].x, rope[j + 1].x, next - j);
+      center.y = topY + next * sampleHeight;
+    } else {
+      // The closed diagrams still use the same local deformation for every
+      // segment, keeping their connections and crossing order continuous.
+      for (const point of drawing.points) deform(point, step);
+      deform(center, step);
+    }
   }
   paint();
 }
@@ -349,7 +419,7 @@ function pointer(event) {
 }
 
 function grabPoint(event) {
-  if (event.target.matches('#diagram > circle')) return null;
+  if (moving || event.target.matches('#diagram > circle')) return null;
   return closestPoint(pointer(event), event.pointerType === 'touch' ? 28 : 12);
 }
 
@@ -361,7 +431,7 @@ for (let i = 0; i < markers.length; i++) {
     if (!delta) return;
     event.preventDefault();
     const {x, y} = drawing.controls[i];
-    move({x, y}, ...delta);
+    move({x, y, strand:drawing.controlStrand}, ...delta);
   });
 }
 surface.addEventListener('pointerdown', event => {
@@ -405,6 +475,8 @@ $('apply').addEventListener('click', () => {
   const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1450;
   const beginning = performance.now();
   moving = true;
+  drag = null;
+  surface.style.cursor = '';
   $('word').textContent = '変形中';
   $('apply').disabled = true;
   function frame(now) {
