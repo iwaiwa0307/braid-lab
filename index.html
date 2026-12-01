@@ -158,6 +158,101 @@ function deformStrand({strands, reference, mobility}, {x, y, dx, dy, strand}) {
   }
 }
 
+function xAt(rope, sample) {
+  const i = Math.min(samples - 1, Math.floor(sample));
+  return mix(rope[i].x, rope[i + 1].x, sample - i);
+}
+
+function findCrossings(strands) {
+  const crossings = [];
+  for (let a = 0; a < strands.length; a++) {
+    for (let b = a + 1; b < strands.length; b++) {
+      let previous = strands[a][0].x - strands[b][0].x;
+      let occurrence = 0;
+      for (let i = 1; i <= samples; i++) {
+        const gap = strands[a][i].x - strands[b][i].x;
+        if ((gap >= 0) !== (previous >= 0)) {
+          const sample = i - 1 + previous / (previous - gap);
+          crossings.push({a, b, occurrence:occurrence++, sample, segment:i});
+        }
+        previous = gap;
+      }
+    }
+  }
+  return crossings;
+}
+
+function prepareBraid(braid) {
+  const anchors = braid.strands.map(() => [0, samples]);
+  braid.crossings = findCrossings(braid.strands);
+  for (const {a,b,segment} of braid.crossings) {
+    anchors[a].push(segment - 1, segment);
+    anchors[b].push(segment - 1, segment);
+  }
+  braid.reference = braid.strands.map(rope => rope.map(point => point.x));
+  braid.mobility = braid.strands.map((rope, strand) => rope.map((_, i) => {
+    const distance = anchors[strand].reduce((min, anchor) => Math.min(min, Math.abs(i - anchor)), samples);
+    return smooth(Math.min(1, distance * sampleHeight / 18));
+  }));
+}
+
+function slideCrossing(strands, crossings, crossing, offset, original) {
+  const {a, sample} = crossing;
+  let low = 0;
+  let high = samples;
+  for (const other of crossings) {
+    if (other === crossing) continue;
+    if (Math.abs(other.sample - sample) < 2) return 0;
+    if (other.sample < sample) low = Math.max(low, other.segment);
+    else high = Math.min(high, other.segment - 1);
+  }
+  const target = Math.max(Math.min(sample, low + 7),
+    Math.min(Math.max(sample, high - 7), sample + offset));
+  const fixed = strands.filter((_, strand) => strand !== a);
+  for (let i = low + 1; i < high; i++) {
+    if (target === sample) {
+      strands[a][i].x = original[i].x;
+      continue;
+    }
+    const source = i < target
+      ? mix(low, sample, (i - low) / (target - low))
+      : mix(sample, high, (i - target) / (high - target));
+    const x = xAt(original, source);
+    let left = 0, right = boardWidth;
+    let nextLeft = left, nextRight = right;
+    for (const rope of fixed) {
+      const neighbor = xAt(rope, source);
+      if (neighbor <= x && neighbor > left) {
+        left = neighbor;
+        nextLeft = rope[i].x;
+      } else if (neighbor > x && neighbor < right) {
+        right = neighbor;
+        nextRight = rope[i].x;
+      }
+    }
+    // Move the selected strand between the unchanged strands at the new height.
+    strands[a][i].x = mix(nextLeft, nextRight, (x - left) / (right - left));
+  }
+  return target - sample;
+}
+
+function replayBraid(braid) {
+  prepareBraid(braid);
+  for (const step of deformation) {
+    if (!step.crossing) {
+      deformStrand(braid, step);
+      continue;
+    }
+    if (!step.offset) continue;
+    const {a,b,occurrence} = step.crossing;
+    const found = braid.crossings.find(c => c.a === a && c.b === b && c.occurrence === occurrence);
+    if (!found) continue;
+    const original = braid.strands[a].map(({x}) => ({x}));
+    slideCrossing(braid.strands, braid.crossings, found, step.offset, original);
+    prepareBraid(braid);
+  }
+}
+
 function element(kind, attrs, parent = $('diagram')) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', kind);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
@@ -165,9 +260,9 @@ function element(kind, attrs, parent = $('diagram')) {
   return node;
 }
 
-function stroke(shade, width) {
+function stroke(shade, width, parent) {
   return element('path', {fill:'none', stroke:shade, 'stroke-width':width,
-    'stroke-linecap':'round', 'stroke-linejoin':'round'});
+    'stroke-linecap':'round', 'stroke-linejoin':'round'}, parent);
 }
 
 function polyline(points) {
@@ -199,10 +294,29 @@ function paint() {
     const d = polyline(points);
     for (const path of strokes) path.setAttribute('d', d);
   }
+  if (drawing.braid) paintBraidCrossings();
   [...$('handles').children].forEach((handle, i) => {
     const {x, y} = drawing.controls[i];
     handle.setAttribute('transform', 'translate('+x+','+y+')');
   });
+}
+
+function paintBraidCrossings() {
+  const {braid, bridgeLayer} = drawing;
+  bridgeLayer.replaceChildren();
+  drawing.frontRopes = [];
+  const crosses = braid.crossings.slice().sort((a, b) => b.a - a.a);
+  for (const crossing of crosses) {
+    const {a, sample} = crossing;
+    const start = Math.max(0, Math.floor(sample - .035 * samples));
+    const end = Math.min(samples, Math.ceil(sample + .035 * samples));
+    const points = braid.strands[a].slice(start, end + 1);
+    const d = polyline(points);
+    stroke(paper, 16, bridgeLayer).setAttribute('d', d);
+    stroke(color(a), 7, bridgeLayer).setAttribute('d', d);
+    drawing.frontRopes.unshift({points, strand:a, crossing});
+  }
+  $('crossings').textContent = crosses.length;
 }
 
 function draw() {
@@ -233,36 +347,22 @@ function draw() {
     return points;
   });
 
-  const bridges = [];
-  const anchors = strands.map(() => [0, samples]);
-  for (let a = 0; a < count(); a++) {
-    for (let b = a + 1; b < count(); b++) {
-      let previous = strands[a][0].x - strands[b][0].x;
-      for (let i = 1; i <= samples; i++) {
-        const gap = strands[a][i].x - strands[b][i].x;
-        if ((gap >= 0) !== (previous >= 0)) {
-          const root = (i - 1 + previous / (previous - gap)) / samples;
-          const row = Math.min(left.length - 1, Math.floor(root * left.length));
-          const over = mode === 'braid' ? a : left.overs[row];
-          bridges.push({root, over});
-          // Keep the segment containing each crossing fixed on both strands.
-          anchors[a].push(i - 1, i);
-          anchors[b].push(i - 1, i);
-        }
-        previous = gap;
-      }
+  const braid = mode === 'braid' ? {strands} : null;
+  let bridgeLayer = null;
+  if (braid) {
+    bridgeLayer = element('g', {'aria-hidden':'true'});
+    replayBraid(braid);
+  } else {
+    const crossings = findCrossings(strands);
+    $('crossings').textContent = crossings.length;
+    for (const {sample} of crossings) {
+      const row = Math.min(left.length - 1, Math.floor(sample / samples * left.length));
+      const over = left.overs[row];
+      const start = Math.max(0, Math.floor(sample - .035 * samples));
+      const end = Math.min(samples, Math.ceil(sample + .035 * samples));
+      const points = strands[over].slice(start, end + 1);
+      paths.push({points, strokes:[stroke(paper, 16), stroke(color(over), 7)]});
     }
-  }
-  $('crossings').textContent = bridges.length;
-  // In both braid lessons, a lower starting index has greater depth.
-  if (mode === 'braid') bridges.sort((a, b) => b.over - a.over);
-  const frontRopes = [];
-  for (const {root, over} of bridges) {
-    const start = Math.max(0, Math.floor((root - .035) * samples));
-    const end = Math.min(samples, Math.ceil((root + .035) * samples));
-    const points = strands[over].slice(start, end + 1);
-    paths.push({points, strokes:[stroke(paper, 16), stroke(color(over), 7)]});
-    frontRopes.unshift({points, strand:over});
   }
 
   if (mode === 'braid') {
@@ -275,19 +375,12 @@ function draw() {
   const middle = mode === 'braid' ? Math.floor(count() / 2) : 0;
   const controls = markers.map(t => strands[middle][Math.round(t * samples)]);
   const points = ropes.flat();
-  const braid = mode === 'braid' ? {
-    strands,
-    reference: strands.map(rope => rope.map(point => point.x)),
-    mobility: strands.map((rope, strand) => rope.map((_, i) => {
-      const distance = Math.min(...anchors[strand].map(anchor => Math.abs(i - anchor)));
-      return smooth(Math.min(1, distance * sampleHeight / 18));
-    }))
-  } : null;
-  for (const step of deformation) {
-    if (braid) deformStrand(braid, step);
-    else for (const point of points) deform(point, step);
+  if (!braid) {
+    for (const step of deformation) {
+      for (const point of points) deform(point, step);
+    }
   }
-  drawing = {points, paths, ropes, controls, braid, frontRopes, controlStrand:middle};
+  drawing = {points, paths, ropes, controls, braid, bridgeLayer, controlStrand:middle};
   paint();
 }
 
@@ -308,10 +401,10 @@ function update() {
   }
   $('components').textContent = mode === 'braid' ? count() : components;
   $('explanation').textContent = mode === 'braid'
-    ? '両端と交差を固定して、つかんだひもだけを曲げられます。切れ目は奥を通るひもを表します。'
+    ? 'ぴんで留めた両端は固定されています。交差点は、もう一方のひもに沿って動かせます。'
     : '図の右側で同じ位置にある上下の端を結んでいます。';
   $('dragHint').textContent = (mode === 'braid'
-    ? '動かしたいひもを直接つかんでドラッグ。'
+    ? 'ひもや交差点を直接つかんでドラッグ。'
     : 'ひもの好きな場所をつかんでドラッグ。') +
     'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
   $('relations').hidden = mode !== 'braid';
@@ -373,6 +466,18 @@ function closestOnRope(rope, {x, y}, best) {
 function closestPoint(pointer, tolerance) {
   if (drawing.braid) {
     // Hit the visible over-strand first where the two strands overlap.
+    let nearestCrossing = null;
+    let best = (tolerance > 12 ? 21 : 10) ** 2;
+    for (const {crossing} of drawing.frontRopes) {
+      const x = xAt(drawing.braid.strands[crossing.b], crossing.sample);
+      const y = topY + crossing.sample * sampleHeight;
+      const distance = (x - pointer.x) ** 2 + (y - pointer.y) ** 2;
+      if (distance < best) {
+        nearestCrossing = {x, y, strand:crossing.a, crossing};
+        best = distance;
+      }
+    }
+    if (nearestCrossing) return nearestCrossing;
     for (const {points, strand} of drawing.frontRopes) {
       const hit = closestOnRope(points, pointer, 4 ** 2);
       if (hit) return {...hit, strand};
@@ -428,7 +533,7 @@ for (let i = 0; i < markers.length; i++) {
   element('circle',{r:9,fill:'#f2f4fb',stroke:paper,'stroke-width':3},handle);
   handle.addEventListener('keydown', event => {
     const delta = {ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-9],ArrowDown:[0,9]}[event.key];
-    if (!delta) return;
+    if (!delta || drag) return;
     event.preventDefault();
     const {x, y} = drawing.controls[i];
     move({x, y, strand:drawing.controlStrand}, ...delta);
@@ -441,6 +546,17 @@ surface.addEventListener('pointerdown', event => {
   event.preventDefault();
   surface.setPointerCapture(event.pointerId);
   drag = {id: event.pointerId, center, pointer: pointer(event)};
+  if (center.crossing) {
+    const crossing = center.crossing;
+    const {a,b,sample} = crossing;
+    const rope = drawing.braid.strands[b];
+    const rise = Math.min(samples, sample + 6) - Math.max(0, sample - 6);
+    const slope = (xAt(rope, Math.min(samples, sample + 6)) -
+      xAt(rope, Math.max(0, sample - 6))) / (rise * sampleHeight);
+    const step = {crossing, offset:0};
+    drag.slide = {step, slope, recorded:false, original:drawing.braid.strands[a].map(({x}) => ({x})),
+      crossings:drawing.braid.crossings};
+  }
   surface.style.cursor = 'grabbing';
 });
 surface.addEventListener('pointermove', event => {
@@ -452,8 +568,22 @@ surface.addEventListener('pointermove', event => {
   const p = pointer(event);
   const x = Math.max(0, Math.min(boardWidth, p.x));
   const y = Math.max(0, Math.min(boardHeight, p.y));
-  move(drag.center, x - drag.pointer.x, y - drag.pointer.y);
-  drag.pointer = {x, y};
+  const dx = x - drag.pointer.x;
+  const dy = y - drag.pointer.y;
+  if (drag.slide) {
+    const {step, slope, original, crossings} = drag.slide;
+    const offset = (dx * slope + dy) / ((1 + slope * slope) * sampleHeight);
+    step.offset = slideCrossing(drawing.braid.strands, crossings, step.crossing, offset, original);
+    if (step.offset && !drag.slide.recorded) {
+      deformation.push(step);
+      drag.slide.recorded = true;
+    }
+    prepareBraid(drawing.braid);
+    paint();
+  } else {
+    move(drag.center, dx, dy);
+    drag.pointer = {x, y};
+  }
 });
 for (const name of ['pointerup','pointercancel','lostpointercapture']) {
   surface.addEventListener(name, event => {
