@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="組みひも、結び目、リンクをドラッグして、連続変形を観察する実験室。">
+<title>ひも変形ラボ</title>
+<style>
+:root{color-scheme:dark;--bg:#10131c;--panel:#171c29;--border:#30394d;--ink:#f2f4fb;--soft:#aebbd2;--mint:#64ebcd;--blue:#8ca6ff;--pink:#f59abd}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans JP",system-ui,sans-serif}button{font:inherit;color:inherit;cursor:pointer}button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--mint);outline-offset:4px}
+header{border-bottom:1px solid var(--border)}header div,main{width:min(1160px,calc(100% - 44px));margin:auto}header div{display:flex;align-items:center;gap:13px;height:68px;font-weight:750;letter-spacing:.06em}.logo{display:grid;place-items:center;width:35px;height:35px;border-radius:10px;background:#213d40;color:var(--mint);font-size:23px}main{padding:34px 0 42px}.intro h1{font-size:clamp(30px,5vw,50px);letter-spacing:-.05em;line-height:1.18;margin:0 0 12px}.intro p{color:var(--soft);margin:0 0 25px}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.tabs button,.secondary{background:#171d2b;border:1px solid var(--border);border-radius:9px;padding:8px 15px}.tabs button[aria-pressed=true]{background:#213e40;border-color:#467e76;color:var(--mint)}.layout{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:16px;align-items:start}.board,.card{border:1px solid var(--border);border-radius:16px;background:var(--panel);overflow:hidden}.board-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:15px 18px}.board-head h2,.card h2{font-size:17px;margin:0}.secondary{font-size:14px;padding:5px 11px}.drawing{background:#111623;position:relative}.drawing svg{width:100%;height:auto;display:block;touch-action:none;user-select:none}.handle{cursor:grab}.handle:active{cursor:grabbing}.legend{display:flex;flex-wrap:wrap;gap:15px;padding:11px 18px;color:var(--soft);font-size:14px}.legend span{display:flex;align-items:center;gap:7px}.legend i{width:13px;height:4px;border-radius:3px;background:var(--color)}
+aside{display:grid;gap:14px}.card{padding:16px 18px}.card p{margin:8px 0 0;color:var(--soft);font-size:14px}.relation{display:block;width:100%;text-align:left;background:#20283a;border:1px solid #35445e;border-radius:9px;padding:8px 10px;margin-top:9px;font-size:14px}.relation:hover,.secondary:hover,.tabs button:hover{border-color:var(--mint)}.relation[aria-pressed=true]{border-color:#467e76;color:var(--mint)}.formula{margin:12px 0 0;padding:8px 11px;border-radius:8px;background:#111623;color:var(--mint);letter-spacing:.06em;font-size:16px;overflow-wrap:anywhere}.stats{display:flex;gap:9px;margin-top:10px}.stat{flex:1;background:#111623;border-radius:8px;padding:7px 10px;color:var(--soft);font-size:13px}.stat strong{display:block;color:var(--ink);font-size:19px}.hint{padding:11px 18px 13px;border-top:1px solid var(--border);color:var(--soft);font-size:14px}.apply{width:100%;margin-top:10px;padding:7px 10px;border:0;border-radius:8px;background:var(--mint);color:#132327;font-weight:700}.apply:disabled{opacity:.55;cursor:wait}[hidden]{display:none!important}
+@media(max-width:790px){.layout{grid-template-columns:1fr}aside{grid-template-columns:1fr 1fr}}@media(max-width:520px){header div,main{width:calc(100% - 24px)}main{padding-top:24px}aside{grid-template-columns:1fr}.board-head{padding:10px 12px}.legend,.hint{padding-left:12px;padding-right:12px}}
+</style>
+</head>
+<body>
+<header><div><span class="logo" aria-hidden="true">∞</span> ひも変形ラボ</div></header>
+<main>
+<section class="intro"><h1>形が変わっても、同じひも。</h1><p>ひもをドラッグして、組みひも・結び目・リンクの連続変形を観察しよう。</p></section>
+<nav class="tabs" aria-label="観察する例">
+<button data-mode="braid" aria-pressed="true">組みひも</button><button data-mode="knot" aria-pressed="false">三葉結び目</button><button data-mode="link" aria-pressed="false">ホップリンク</button>
+</nav>
+<div class="layout">
+<section class="board">
+<div class="board-head"><h2 id="example"></h2><button class="secondary" id="reset">形を戻す</button></div>
+<div class="drawing"><svg id="surface" viewBox="0 0 720 470" aria-label="ドラッグできるひもの図">
+<defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#36425b"/></pattern></defs>
+<rect width="720" height="470" fill="url(#dots)" opacity=".68"/>
+<g id="diagram"></g><g id="handles"></g>
+</svg></div>
+<div class="legend" id="legend"></div>
+<div class="hint">白い点をドラッグして変形。キーボードでは白い点に移動し、矢印キーで操作できます。</div>
+</section>
+<aside>
+<section class="card"><h2>いまの図</h2><div class="formula" id="word" aria-label="組みひもの式"></div><div class="stats"><div class="stat">交差の数<strong id="crossings"></strong></div><div class="stat" id="componentsWrap"><span id="componentsLabel"></span><strong id="components"></strong></div></div><p id="explanation"></p></section>
+<section class="card" id="relations"><h2>組みひもの関係式</h2><button class="relation" data-lesson="slide" aria-pressed="true">３本の交差をずらす</button><button class="relation" data-lesson="cancel" aria-pressed="false">逆向きの交差をほどく</button><p id="lessonText"></p><button class="apply" id="apply"></button></section>
+<section class="card" id="closure" hidden><h2>端をつなぐと？</h2><p id="closureText"></p></section>
+</aside>
+</div>
+</main>
+<script>
+'use strict';
+
+const $ = id => document.getElementById(id);
+const surface = $('surface');
+const colors = ['#64ebcd', '#8ca6ff', '#f59abd'];
+const paper = '#111623';
+const topY = 68;
+const bottomY = 402;
+const markers = [.18, .5, .82];
+const titles = {braid: '組みひもの変形', knot: '三葉結び目', link: 'ホップリンク'};
+const words = {slide: [[1, 2, 1], [2, 1, 2]], cancel: [[1, -1], []], knot: [[1, 1, 1]], link: [[1, 1]]};
+let mode = 'braid';
+let lesson = 'slide';
+let phase = 0;
+let moving = false;
+let animation = 0;
+let drag = null;
+let offsets = markers.map(() => ({x: 0, y: 0}));
+
+function count() {
+  return mode === 'braid' && lesson === 'slide' ? 3 : 2;
+}
+
+function tracks(word) {
+  const order = Array.from({length: count()}, (_, i) => i);
+  const rows = [order.slice()];
+  const overs = [];
+  for (const crossing of word) {
+    const left = Math.abs(crossing) - 1;
+    overs.push(order[left + Number(crossing < 0)]);
+    [order[left], order[left + 1]] = [order[left + 1], order[left]];
+    rows.push(order.slice());
+  }
+  return {rows, overs, order, length: word.length};
+}
+
+function activeWords() {
+  return words[mode === 'braid' ? lesson : mode];
+}
+
+function color(strand) {
+  return colors[mode === 'knot' ? 0 : strand];
+}
+
+function lane(position) {
+  return mode === 'braid'
+    ? 360 + (position - (count() - 1) / 2) * 145
+    : 225 + position * 142;
+}
+
+function mix(a, b, fraction) {
+  return a + (b - a) * fraction;
+}
+
+function smooth(t) {
+  return t * t * (3 - 2 * t);
+}
+
+function loc(shape, strand, t) {
+  if (!shape.length) return lane(strand);
+  const row = Math.min(shape.length - 1, Math.floor(t * shape.length));
+  return mix(lane(shape.rows[row].indexOf(strand)), lane(shape.rows[row + 1].indexOf(strand)),
+    smooth(t * shape.length - row));
+}
+
+function warp(t) {
+  const nodes = [0, ...markers, 1];
+  const shifts = [{x: 0, y: 0}, ...offsets, {x: 0, y: 0}];
+  const index = nodes.findIndex((end, i) => i > 0 && t <= end);
+  const f = (t - nodes[index - 1]) / (nodes[index] - nodes[index - 1]);
+  return {
+    x: mix(shifts[index - 1].x, shifts[index].x, smooth(f)),
+    y: mix(topY, bottomY, t) + mix(shifts[index - 1].y, shifts[index].y, f)
+  };
+}
+
+function element(kind, attrs, parent = $('diagram')) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', kind);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  parent.append(node);
+  return node;
+}
+
+function stroke(d, shade, width) {
+  element('path', {d, fill:'none', stroke:shade, 'stroke-width':width,
+    'stroke-linecap':'round', 'stroke-linejoin':'round'});
+}
+
+function polyline(points) {
+  return points.map(({x, y}, i) => (i ? 'L' : 'M') + x.toFixed(2) + ',' + y.toFixed(2)).join(' ');
+}
+
+function draw() {
+  $('diagram').replaceChildren();
+  const [left, right = left] = activeWords().map(tracks);
+  const x = (strand, t) => mix(loc(left, strand, t), loc(right, strand, t), phase);
+  const point = (strand, t) => {
+    const p = warp(t);
+    return {x: x(strand, t) + p.x, y:p.y};
+  };
+  const curve = (strand, start, end, samples) => polyline(
+    Array.from({length:samples + 1}, (_, i) => point(strand, mix(start, end, i / samples)))
+  );
+
+  if (mode === 'braid') {
+    for (const y of [topY, bottomY]) {
+      element('line', {x1:119,x2:601,y1:y,y2:y,stroke:'#526078','stroke-dasharray':'4 8'});
+    }
+  } else {
+    // Nested return paths join matching positions on the lower and upper rails.
+    for (let i = 0; i < count(); i++) {
+      const x0 = lane(i);
+      const outerX = 615 - i * 93;
+      const high = 25 + i * 20;
+      const low = 445 - i * 20;
+      const d = 'M '+x0+' '+bottomY+' Q '+x0+' '+low+' '+(x0+38)+' '+low+
+        ' H '+(outerX-38)+' Q '+outerX+' '+low+' '+outerX+' '+(low-38)+
+        ' V '+(high+38)+' Q '+outerX+' '+high+' '+(outerX-38)+' '+high+
+        ' H '+(x0+38)+' Q '+x0+' '+high+' '+x0+' '+topY;
+      stroke(d, color(left.order[i]), 7);
+    }
+  }
+  for (let strand = 0; strand < count(); strand++) stroke(curve(strand, 0, 1, 192), color(strand), 7);
+
+  const bridges = [];
+  for (let a = 0; a < count(); a++) {
+    for (let b = a + 1; b < count(); b++) {
+      let previous = x(a, 0) - x(b, 0);
+      for (let s = 1; s <= 384; s++) {
+        const t = s / 384;
+        const gap = x(a, t) - x(b, t);
+        if ((gap >= 0) !== (previous >= 0)) {
+          const root = (s - 1 + previous / (previous - gap)) / 384;
+          const row = Math.min(left.length - 1, Math.floor(root * left.length));
+          const over = mode === 'braid' ? a : left.overs[row];
+          bridges.push({root, over});
+        }
+        previous = gap;
+      }
+    }
+  }
+  $('crossings').textContent = bridges.length;
+  // In both braid lessons, a lower starting index has greater depth.
+  if (mode === 'braid') bridges.sort((a, b) => b.over - a.over);
+  for (const {root, over} of bridges) {
+    const bridge = curve(over, Math.max(0, root - .035), Math.min(1, root + .035), 15);
+    stroke(bridge, paper, 16);
+    stroke(bridge, color(over), 7);
+  }
+
+  if (mode === 'braid') {
+    for (let i = 0; i < count(); i++) {
+      element('circle',{cx:lane(i),cy:topY,r:7,fill:paper,stroke:color(i),'stroke-width':3});
+      element('circle',{cx:lane(i),cy:bottomY,r:7,fill:paper,stroke:color(left.order[i]),'stroke-width':3});
+    }
+  }
+
+  const middle = mode === 'braid' ? Math.floor(count() / 2) : 0;
+  [...$('handles').children].forEach((handle, i) => {
+    const p = point(middle, markers[i]);
+    handle.setAttribute('transform', 'translate('+p.x+','+p.y+')');
+  });
+}
+
+function update() {
+  $('example').textContent = titles[mode];
+  const options = activeWords();
+  const current = options[phase === 1 ? 1 : 0];
+  const shape = tracks(current);
+  $('word').textContent = current.map(n => (Math.abs(n) === 1 ? 'σ₁' : 'σ₂') + (n < 0 ? '⁻¹' : '')).join(' ') || 'e（単位元）';
+  $('crossings').textContent = current.length;
+  $('componentsLabel').textContent = mode === 'braid' ? 'ひもの本数' : '輪の数';
+  const visited = new Set();
+  let components = 0;
+  for (let strand = 0; strand < count(); strand++) {
+    if (visited.has(strand)) continue;
+    components++;
+    for (let next = strand; !visited.has(next); next = shape.order[next]) visited.add(next);
+  }
+  $('components').textContent = mode === 'braid' ? count() : components;
+  $('explanation').textContent = mode === 'braid'
+    ? '両端を固定しています。交差の切れ目は、奥を通るひもを表します。'
+    : '図の右側で同じ位置にある上下の端を結んでいます。';
+  $('relations').hidden = mode !== 'braid';
+  $('closure').hidden = mode === 'braid';
+  $('closureText').textContent = mode === 'knot'
+    ? '交差が３つある２本の組みひもを閉じると、１本の輪ができて三葉結び目になります。'
+    : '交差が２つある２本の組みひもを閉じると、２本の輪が１回絡んだホップリンクになります。';
+  $('lessonText').textContent = lesson === 'slide'
+    ? 'σ₁ σ₂ σ₁ と σ₂ σ₁ σ₂ は同じ組みひもです。途中で３本が図の同じ位置に重なって見えますが、奥行きが違います。'
+    : 'σ₁ σ₁⁻¹ = e。逆向きの交差が続くと、ひもをすり抜けさせずに２つの交差を消せます。';
+  $('apply').textContent = phase === 1 ? '逆向きに再生' : '連続変形を再生';
+  $('apply').disabled = moving;
+  for (const button of document.querySelectorAll('[data-mode], [data-lesson]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === mode || button.dataset.lesson === lesson));
+  }
+  $('legend').replaceChildren();
+  for (let i = 0; i < (mode === 'knot' ? 1 : count()); i++) {
+    const item = document.createElement('span');
+    const swatch = document.createElement('i');
+    swatch.style.setProperty('--color', color(i));
+    item.append(swatch, mode === 'braid' ? 'ひも ' + (i + 1) : '輪 ' + (i + 1));
+    $('legend').append(item);
+  }
+  draw();
+}
+
+function reset() {
+  cancelAnimationFrame(animation);
+  moving = false;
+  phase = 0;
+  offsets = markers.map(() => ({x:0,y:0}));
+  update();
+}
+
+function move(index, dx, dy) {
+  const entry = offsets[index];
+  entry.x = Math.max(-106, Math.min(106, dx));
+  entry.y = Math.max(-27, Math.min(27, dy));
+  draw();
+}
+
+function pointer(event) {
+  return new DOMPoint(event.clientX,event.clientY).matrixTransform(surface.getScreenCTM().inverse());
+}
+
+for (let i = 0; i < markers.length; i++) {
+  const handle = element('g', {class:'handle',tabindex:0,role:'button','aria-label':'ひもの変形点 '+(i+1)+'。矢印キーで移動'}, $('handles'));
+  element('circle',{r:23,fill:'transparent'},handle);
+  element('circle',{r:9,fill:'#f2f4fb',stroke:paper,'stroke-width':3,'pointer-events':'none'},handle);
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    handle.setPointerCapture(event.pointerId);
+    drag = {id:event.pointerId, index:i, point:pointer(event), offset:{...offsets[i]}};
+  });
+  handle.addEventListener('keydown', event => {
+    const delta = {ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-9],ArrowDown:[0,9]}[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    move(i, offsets[i].x + delta[0], offsets[i].y + delta[1]);
+  });
+}
+surface.addEventListener('pointermove', event => {
+  if (drag?.id !== event.pointerId) return;
+  const p = pointer(event);
+  move(drag.index, drag.offset.x + p.x - drag.point.x, drag.offset.y + p.y - drag.point.y);
+});
+for (const name of ['pointerup','pointercancel','lostpointercapture']) {
+  surface.addEventListener(name, event => { if (drag?.id === event.pointerId) drag = null; });
+}
+for (const button of document.querySelectorAll('[data-mode]')) {
+  button.addEventListener('click', () => { if (mode !== button.dataset.mode) {mode = button.dataset.mode; reset();} });
+}
+for (const button of document.querySelectorAll('[data-lesson]')) {
+  button.addEventListener('click', () => { if (lesson !== button.dataset.lesson) {lesson = button.dataset.lesson; reset();} });
+}
+$('reset').addEventListener('click', reset);
+$('apply').addEventListener('click', () => {
+  const start = phase;
+  const end = 1 - start;
+  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1450;
+  const beginning = performance.now();
+  moving = true;
+  $('word').textContent = '変形中';
+  $('apply').disabled = true;
+  function frame(now) {
+    const progress = duration ? Math.max(0, Math.min(1, (now - beginning) / duration)) : 1;
+    phase = mix(start, end, smooth(progress));
+    if (progress < 1) {
+      draw();
+      animation = requestAnimationFrame(frame);
+    } else {
+      phase = end;
+      moving = false;
+      update();
+    }
+  }
+  animation = requestAnimationFrame(frame);
+});
+update();
+</script>
+</body>
+</html>
