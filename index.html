@@ -19,15 +19,58 @@ aside{display:grid;gap:14px}.card{padding:16px 18px}.card p{margin:8px 0 0;color
 .crossing-toggle input:checked{background:#27665e;border-color:var(--mint)}
 .crossing-toggle input:checked::before{transform:translateX(14px)}
 .crossing-toggle input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+.tab-bar{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.tab-bar .tabs{margin-bottom:0}.tab-bar>.secondary{min-height:42px}
+dialog{width:min(440px,calc(100% - 28px));max-height:calc(100% - 28px);border:1px solid var(--border);border-radius:16px;padding:23px;background:var(--panel);color:var(--ink)}
+dialog::backdrop{background:#090d17c9}dialog h2{margin:0 0 16px;font-size:22px}
+.settings-field{display:grid;gap:6px;margin:0 0 16px;font-size:15px}
+.select-wrap{position:relative}.select-wrap::after{content:"";position:absolute;right:16px;top:16px;width:7px;height:7px;border:solid var(--soft);border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
+.settings-field select{appearance:none;width:100%;font:inherit;color:var(--ink);background:#111623;border:1px solid #44516b;border-radius:8px;padding:8px 37px 8px 11px;min-height:42px}
+.settings-field select:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.settings-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:20px}
+.settings-actions .apply{width:auto;margin:0;padding:7px 14px}
+.relation:disabled{opacity:.5;cursor:default}
 </style>
 </head>
 <body>
 <header><div><span class="logo" aria-hidden="true">∞</span> ひも変形ラボ</div></header>
 <main>
 <section class="intro"><h1>形が変わっても、同じひも。</h1><p>ひもをドラッグして、組みひも・結び目・リンクの連続変形を観察しよう。</p></section>
-<nav class="tabs" aria-label="観察する例">
+<div class="tab-bar">
+<nav class="tabs" aria-label="観察する図">
 <button data-mode="braid" aria-pressed="true">組みひも</button><button data-mode="knot" aria-pressed="false">結び目</button><button data-mode="link" aria-pressed="false">リンク</button>
 </nav>
+<button class="secondary" id="openSettings" type="button" aria-haspopup="dialog">図の設定</button>
+</div>
+<dialog id="diagramSettings" aria-labelledby="settingsTitle">
+<form id="settingsForm">
+<h2 id="settingsTitle">図の設定</h2>
+<label class="settings-field" for="strandSetting">
+<span>組みひもの本数</span>
+<span class="select-wrap">
+<select id="strandSetting" autofocus>
+<option value="example">例に合わせる</option>
+<option value="2">2本</option><option value="3">3本</option><option value="4">4本</option>
+<option value="5">5本</option><option value="6">6本</option>
+</select>
+</span>
+</label>
+<label class="settings-field" for="knotSetting">
+<span>結び目の種類</span>
+<span class="select-wrap">
+<select id="knotSetting">
+<option value="trefoil">三葉結び目</option>
+<option value="figureEight">8の字結び目</option>
+<option value="unknot">自明な結び目（ほどけた輪）</option>
+</select>
+</span>
+</label>
+<div class="settings-actions">
+<button class="secondary" id="cancelSettings" type="button">キャンセル</button>
+<button class="apply" type="submit">適用する</button>
+</div>
+</form>
+</dialog>
 <div class="layout">
 <section class="board">
 <div class="board-head">
@@ -60,7 +103,7 @@ aside{display:grid;gap:14px}.card{padding:16px 18px}.card p{margin:8px 0 0;color
 const $ = id => document.getElementById(id);
 const surface = $('surface');
 const showCrossings = $('showCrossings');
-const colors = ['#64ebcd', '#8ca6ff', '#f59abd'];
+const colors = ['#64ebcd', '#8ca6ff', '#f59abd', '#ffcb75', '#c6a6ff', '#75d9ff'];
 const paper = '#111623';
 const topY = 68;
 const bottomY = 402;
@@ -71,8 +114,24 @@ const samples = 384;
 const sampleHeight = (bottomY - topY) / samples;
 const deformation = [];
 const markers = [.18, .5, .82];
-const titles = {braid: '組みひもの変形', knot: '三葉結び目', link: 'ホップリンク'};
-const words = {slide: [[1, 2, 1], [2, 1, 2]], cancel: [[1, -1], []], hop: [[]], knot: [[1, 1, 1]], link: [[1, 1]]};
+const titles = {braid: '組みひもの変形', link: 'ホップリンク'};
+const words = {slide: [[1, 2, 1], [2, 1, 2]], cancel: [[1, -1], []], hop: [[]], link: [[1, 1]]};
+const knots = {
+  trefoil: {
+    title:'三葉結び目', strands:2, word:[1, 1, 1],
+    description:'交差が３つある２本の組みひもを閉じると、１本の輪ができて三葉結び目になります。'
+  },
+  figureEight: {
+    title:'8の字結び目', strands:3, word:[1, -2, 1, -2],
+    description:'交差が４つある３本の組みひもを閉じると、１本の輪ができて8の字結び目になります。'
+  },
+  unknot: {
+    title:'自明な結び目', strands:1, word:[],
+    description:'まっすぐな１本のひもの両端をつなぐと、交差のない輪になります。'
+  }
+};
+let strandSetting = 'example';
+let knotSetting = 'trefoil';
 let mode = 'braid';
 let lesson = 'slide';
 let hopFront = 0;
@@ -82,12 +141,21 @@ let animation = 0;
 let drag = null;
 let drawing;
 
-function count() {
-  return mode === 'braid' && lesson === 'slide' ? 3 : 2;
+function braidCount() {
+  return strandSetting === 'example' ? (lesson === 'slide' ? 3 : 2) : Number(strandSetting);
 }
 
-function overStrand(crossing) {
-  return lesson === 'hop' ? hopFront : crossing.a;
+function count() {
+  if (mode === 'braid') return braidCount();
+  return mode === 'knot' ? knots[knotSetting].strands : 2;
+}
+
+function depthRank(strand) {
+  return lesson === 'hop' && strand === hopFront ? -1 : strand;
+}
+
+function overStrand({a, b}) {
+  return depthRank(a) < depthRank(b) ? a : b;
 }
 
 function tracks(word) {
@@ -104,6 +172,7 @@ function tracks(word) {
 }
 
 function activeWords() {
+  if (mode === 'knot') return [knots[knotSetting].word];
   return words[mode === 'braid' ? lesson : mode];
 }
 
@@ -112,9 +181,12 @@ function color(strand) {
 }
 
 function lane(position) {
-  return mode === 'braid'
-    ? 360 + (position - (count() - 1) / 2) * 145
-    : 225 + position * 142;
+  const strands = count();
+  if (mode === 'braid') {
+    const spacing = Math.min(145, 460 / (strands - 1));
+    return 360 + (position - (strands - 1) / 2) * spacing;
+  }
+  return strands === 3 ? 153 + position * 105 : 225 + position * 142;
 }
 
 function mix(a, b, fraction) {
@@ -373,9 +445,10 @@ function polyline(points) {
 
 function returnPoints(position) {
   const x = lane(position);
-  const outerX = 615 - position * 93;
-  const high = 25 + position * 20;
-  const low = 445 - position * 20;
+  const threeStrands = count() === 3;
+  const outerX = (threeStrands ? 640 : 615) - position * (threeStrands ? 90 : 93);
+  const high = (threeStrands ? 15 : 25) + position * (threeStrands ? 18 : 20);
+  const low = boardHeight - high;
   const path = element('path', {
     visibility: 'hidden',
     d: `M ${x} ${bottomY} Q ${x} ${low} ${x + 38} ${low}
@@ -400,7 +473,7 @@ function paint() {
   paintLiftedSpan();
   paintCrossingDots();
   [...$('handles').children].forEach((handle, i) => {
-    const {x, y} = drawing.controls[i];
+    const {x, y} = (i === 1 && centralKnotCrossing()) || drawing.controls[i];
     handle.setAttribute('transform', 'translate('+x+','+y+')');
   });
 }
@@ -446,7 +519,8 @@ function braidSequence(crossings, strands) {
 
 function formatWord(sequence) {
   if (!sequence) return '交差が重なっています';
-  return sequence.map(n => (Math.abs(n) === 1 ? 'σ₁' : 'σ₂') + (n < 0 ? '⁻¹' : ''))
+  const subscripts = '₀₁₂₃₄₅';
+  return sequence.map(n => 'σ' + subscripts[Math.abs(n)] + (n < 0 ? '⁻¹' : ''))
     .join(' ') || 'e（単位元）';
 }
 
@@ -490,7 +564,7 @@ function paintBraidCrossings() {
     .42 * (crossing.sample - (byHeight[i - 1]?.sample ?? 0)),
     .42 * ((byHeight[i + 1]?.sample ?? samples) - crossing.sample)
   ))]));
-  const crosses = byHeight.slice().sort((a, b) => b.a - a.a);
+  const crosses = byHeight.slice().sort((a, b) => depthRank(overStrand(b)) - depthRank(overStrand(a)));
   for (const crossing of crosses) {
     const {sample} = crossing;
     const over = overStrand(crossing);
@@ -579,8 +653,10 @@ function draw() {
 }
 
 function updateCrossingControls() {
-  const knot = mode === 'knot';
-  $('dragHint').textContent = (showCrossings.checked
+  const knotHasCrossings = mode === 'knot' && knots[knotSetting].word.length > 0;
+  $('dragHint').textContent = (mode === 'knot' && !knotHasCrossings
+    ? 'ひもの途中をドラッグして輪の形を変えられます。'
+    : showCrossings.checked
     ? mode === 'braid'
       ? lesson === 'hop'
         ? 'ひもの途中をつかんで横にドラッグ。影がついた部分が持ち上がっています。'
@@ -589,14 +665,16 @@ function updateCrossingControls() {
     : '交差点は固定されています。ひもの途中をドラッグして曲げられます。') +
     'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
   const middle = $('handles').children[1];
-  middle.setAttribute('aria-label', knot
+  middle.setAttribute('aria-label', knotHasCrossings
     ? '中央の交差点を動かす。矢印キーで移動'
     : 'ひもの変形点 2。矢印キーで移動');
-  middle.toggleAttribute('hidden', knot && !showCrossings.checked);
+  middle.toggleAttribute('hidden', knotHasCrossings && !showCrossings.checked);
 }
 
 function update() {
-  $('example').textContent = mode === 'braid' && lesson === 'hop' ? 'ひもを飛び越える' : titles[mode];
+  $('example').textContent = mode === 'knot'
+    ? knots[knotSetting].title
+    : (mode === 'braid' && lesson === 'hop' ? 'ひもを飛び越える' : titles[mode]);
   const options = activeWords();
   const current = options[phase === 1 ? 1 : 0];
   const shape = tracks(current);
@@ -621,7 +699,7 @@ function update() {
   $('relations').hidden = mode !== 'braid';
   $('closure').hidden = mode === 'braid';
   $('closureText').textContent = mode === 'knot'
-    ? '交差が３つある２本の組みひもを閉じると、１本の輪ができて三葉結び目になります。'
+    ? knots[knotSetting].description
     : '交差が２つある２本の組みひもを閉じると、２本の輪が１回絡んだホップリンクになります。';
   $('lessonText').textContent = lesson === 'slide'
     ? 'σ₁ σ₂ σ₁ と σ₂ σ₁ σ₂ は同じ組みひもです。途中で３本が図の同じ位置に重なって見えますが、奥行きが違います。'
@@ -631,6 +709,7 @@ function update() {
   $('apply').hidden = lesson === 'hop';
   $('apply').textContent = phase === 1 ? '逆向きに再生' : '連続変形を再生';
   $('apply').disabled = moving;
+  document.querySelector('[data-lesson="slide"]').disabled = strandSetting === '2';
   for (const button of document.querySelectorAll('[data-mode], [data-lesson]')) {
     button.setAttribute('aria-pressed', String(button.dataset.mode === mode || button.dataset.lesson === lesson));
   }
@@ -692,6 +771,12 @@ function crossingPositions() {
     x:mix(first.x, last.x, fraction),
     y:mix(first.y, last.y, fraction)
   }));
+}
+
+function centralKnotCrossing() {
+  if (mode !== 'knot') return null;
+  const positions = crossingPositions().sort((a, b) => a.y - b.y);
+  return positions[Math.floor(positions.length / 2)] ?? null;
 }
 
 function paintCrossingDots() {
@@ -792,8 +877,9 @@ for (let i = 0; i < markers.length; i++) {
     const delta = {ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-9],ArrowDown:[0,9]}[event.key];
     if (!delta || drag) return;
     event.preventDefault();
-    if (mode === 'knot' && i === 1) {
-      if (showCrossings.checked) move(crossingPositions()[1], ...delta);
+    const crossing = i === 1 && centralKnotCrossing();
+    if (crossing) {
+      if (showCrossings.checked) move(crossing, ...delta);
     } else {
       const {x, y} = drawing.controls[i];
       move({x, y, strand:drawing.controlStrand}, ...delta);
@@ -878,6 +964,30 @@ for (const button of document.querySelectorAll('[data-mode]')) {
 for (const button of document.querySelectorAll('[data-lesson]')) {
   button.addEventListener('click', () => { if (lesson !== button.dataset.lesson) {lesson = button.dataset.lesson; reset();} });
 }
+const settings = $('diagramSettings');
+$('openSettings').addEventListener('click', () => {
+  $('strandSetting').value = strandSetting;
+  $('knotSetting').value = knotSetting;
+  settings.showModal();
+});
+$('cancelSettings').addEventListener('click', () => settings.close());
+$('settingsForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const previousCount = braidCount();
+  const previousLesson = lesson;
+  const previousKnot = knotSetting;
+  strandSetting = $('strandSetting').value;
+  knotSetting = $('knotSetting').value;
+  if (strandSetting === '2' && lesson === 'slide') lesson = 'cancel';
+  settings.close();
+  if ((mode === 'braid' && (braidCount() !== previousCount || lesson !== previousLesson)) ||
+      (mode === 'knot' && knotSetting !== previousKnot)) {
+    reset();
+  } else {
+    document.querySelector('[data-lesson="slide"]').disabled = strandSetting === '2';
+  }
+});
+
 $('tidy').addEventListener('click', tidy);
 $('reset').addEventListener('click', reset);
 $('apply').addEventListener('click', () => {
