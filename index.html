@@ -9,9 +9,16 @@
 :root{color-scheme:dark;--bg:#10131c;--panel:#171c29;--border:#30394d;--ink:#f2f4fb;--soft:#aebbd2;--mint:#64ebcd;--blue:#8ca6ff;--pink:#f59abd}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans JP",system-ui,sans-serif}button{font:inherit;color:inherit;cursor:pointer}button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--mint);outline-offset:4px}
 header{border-bottom:1px solid var(--border)}header div,main{width:min(1160px,calc(100% - 44px));margin:auto}header div{display:flex;align-items:center;gap:13px;height:68px;font-weight:750;letter-spacing:.06em}.logo{display:grid;place-items:center;width:35px;height:35px;border-radius:10px;background:#213d40;color:var(--mint);font-size:23px}main{padding:34px 0 42px}.intro h1{font-size:clamp(30px,5vw,50px);letter-spacing:-.05em;line-height:1.18;margin:0 0 12px}.intro p{color:var(--soft);margin:0 0 25px}
-.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.tabs button,.secondary{background:#171d2b;border:1px solid var(--border);border-radius:9px;padding:8px 15px}.tabs button[aria-pressed=true]{background:#213e40;border-color:#467e76;color:var(--mint)}.layout{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:16px;align-items:start}.board,.card{border:1px solid var(--border);border-radius:16px;background:var(--panel);overflow:hidden}.board-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:15px 18px}.board-head h2,.card h2{font-size:17px;margin:0}.secondary{font-size:14px;padding:5px 11px}.drawing{background:#111623;position:relative}.drawing svg{width:100%;height:auto;display:block;touch-action:none;user-select:none}.handle{pointer-events:none;opacity:0}.handle:focus-visible{opacity:1}.legend{display:flex;flex-wrap:wrap;gap:15px;padding:11px 18px;color:var(--soft);font-size:14px}.legend span{display:flex;align-items:center;gap:7px}.legend i{width:13px;height:4px;border-radius:3px;background:var(--color)}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.tabs button,.secondary{background:#171d2b;border:1px solid var(--border);border-radius:9px;padding:8px 15px}.tabs button[aria-pressed=true]{background:#213e40;border-color:#467e76;color:var(--mint)}.layout{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:16px;align-items:start}.board,.card{border:1px solid var(--border);border-radius:16px;background:var(--panel);overflow:hidden}.board-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:15px 18px}.board-head h2,.card h2{font-size:17px;margin:0}.secondary{font-size:14px;padding:5px 11px}.drawing{background:#111623;position:relative}.drawing svg{width:100%;height:auto;display:block;touch-action:none;user-select:none}.handle{pointer-events:none;opacity:0}.handle:focus-visible{opacity:1}.legend{display:flex;flex-wrap:wrap;gap:15px;padding:11px 18px;color:var(--soft);font-size:14px}.legend span{display:flex;align-items:center;gap:7px}.legend i{width:13px;height:4px;border-radius:3px;background:var(--color)}
 aside{display:grid;gap:14px}.card{padding:16px 18px}.card p{margin:8px 0 0;color:var(--soft);font-size:14px}.relation{display:block;width:100%;text-align:left;background:#20283a;border:1px solid #35445e;border-radius:9px;padding:8px 10px;margin-top:9px;font-size:14px}.relation:hover,.secondary:hover,.tabs button:hover{border-color:var(--mint)}.relation[aria-pressed=true]{border-color:#467e76;color:var(--mint)}.formula{margin:12px 0 0;padding:8px 11px;border-radius:8px;background:#111623;color:var(--mint);letter-spacing:.06em;font-size:16px;overflow-wrap:anywhere}.stats{display:flex;gap:9px;margin-top:10px}.stat{flex:1;background:#111623;border-radius:8px;padding:7px 10px;color:var(--soft);font-size:13px}.stat strong{display:block;color:var(--ink);font-size:19px}.hint{padding:11px 18px 13px;border-top:1px solid var(--border);color:var(--soft);font-size:14px}.apply{width:100%;margin-top:10px;padding:7px 10px;border:0;border-radius:8px;background:var(--mint);color:#132327;font-weight:700}.apply:disabled{opacity:.55;cursor:wait}[hidden]{display:none!important}
 @media(max-width:790px){.layout{grid-template-columns:1fr}aside{grid-template-columns:1fr 1fr}}@media(max-width:520px){header div,main{width:calc(100% - 24px)}main{padding-top:24px}aside{grid-template-columns:1fr}.board-head{padding:10px 12px}.legend,.hint{padding-left:12px;padding-right:12px}}
+.board-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.crossing-toggle{display:inline-flex;align-items:center;gap:7px;cursor:pointer;touch-action:manipulation;font-size:14px}
+.crossing-toggle input{appearance:none;display:inline-grid;align-items:center;width:34px;height:20px;margin:0;padding:2px;border:1px solid #75839e;border-radius:20px;background:#313b52;cursor:pointer}
+.crossing-toggle input::before{content:"";width:12px;height:12px;border-radius:50%;background:#f2f4fb}
+.crossing-toggle input:checked{background:#27665e;border-color:var(--mint)}
+.crossing-toggle input:checked::before{transform:translateX(14px)}
+.crossing-toggle input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
 </style>
 </head>
 <body>
@@ -23,11 +30,17 @@ aside{display:grid;gap:14px}.card{padding:16px 18px}.card p{margin:8px 0 0;color
 </nav>
 <div class="layout">
 <section class="board">
-<div class="board-head"><h2 id="example"></h2><button class="secondary" id="reset">形を戻す</button></div>
+<div class="board-head">
+<h2 id="example"></h2>
+<div class="board-controls">
+<label class="crossing-toggle"><input id="showCrossings" type="checkbox" role="switch" checked><span>交差点の白丸</span></label>
+<button class="secondary" id="reset">形を戻す</button>
+</div>
+</div>
 <div class="drawing"><svg id="surface" viewBox="0 0 720 470" aria-label="ドラッグできるひもの図">
 <defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#36425b"/></pattern></defs>
 <rect width="720" height="470" fill="url(#dots)" opacity=".68"/>
-<g id="diagram"></g><g id="handles"></g>
+<g id="diagram"></g><g id="crossingDots" aria-hidden="true" pointer-events="none"></g><g id="handles"></g>
 </svg></div>
 <div class="legend" id="legend"></div>
 <div class="hint" id="dragHint"></div>
@@ -44,6 +57,7 @@ aside{display:grid;gap:14px}.card{padding:16px 18px}.card p{margin:8px 0 0;color
 
 const $ = id => document.getElementById(id);
 const surface = $('surface');
+const showCrossings = $('showCrossings');
 const colors = ['#64ebcd', '#8ca6ff', '#f59abd'];
 const paper = '#111623';
 const topY = 68;
@@ -123,7 +137,7 @@ function taper(value, {start, first, last, end}) {
   return 1;
 }
 
-function deform(point, {x, y, dx, dy, knot}) {
+function deform(point, {x, y, dx, dy, knot, anchors}) {
   if (knot) {
     // Each axis moves monotonically between fixed boundaries. The two
     // shears move the crossing region together while preserving the curve.
@@ -137,8 +151,15 @@ function deform(point, {x, y, dx, dy, knot}) {
   const local = falloff(offsetX * offsetX + offsetY * offsetY);
   const edge = Math.min(1, point.x / 24, (boardWidth - point.x) / 24,
     point.y / 24, (boardHeight - point.y) / 24);
-  point.x += dx * local * edge;
-  point.y += dy * local * edge;
+  let freedom = 1;
+  if (anchors && local) {
+    for (const anchor of anchors) {
+      const distance = Math.hypot(point.x - anchor.x, point.y - anchor.y);
+      freedom = Math.min(freedom, Math.max(0, (distance - anchor.radius) / 48));
+    }
+  }
+  point.x += dx * local * edge * freedom;
+  point.y += dy * local * edge * freedom;
 }
 
 function deformStrand({strands, reference, mobility}, {x, y, dx, dy, strand}) {
@@ -310,6 +331,7 @@ function paint() {
     for (const path of strokes) path.setAttribute('d', d);
   }
   if (drawing.braid) paintBraidCrossings();
+  paintCrossingDots();
   [...$('handles').children].forEach((handle, i) => {
     const {x, y} = drawing.controls[i];
     handle.setAttribute('transform', 'translate('+x+','+y+')');
@@ -364,20 +386,21 @@ function draw() {
 
   const braid = mode === 'braid' ? {strands} : null;
   let bridgeLayer = null;
-  const knotCrossings = [];
+  const closedCrossings = [];
   if (braid) {
     bridgeLayer = element('g', {'aria-hidden':'true'});
     replayBraid(braid);
   } else {
     const crossings = findCrossings(strands);
     $('crossings').textContent = crossings.length;
-    for (const {sample} of crossings) {
+    for (const {a, b, sample} of crossings) {
       const row = Math.min(left.length - 1, Math.floor(sample / samples * left.length));
       const over = left.overs[row];
-      if (mode === 'knot') {
-        const i = Math.min(samples - 1, Math.floor(sample));
-        knotCrossings.push({first:strands[over][i], last:strands[over][i + 1], fraction:sample - i});
-      }
+      const i = Math.min(samples - 1, Math.floor(sample));
+      closedCrossings.push({
+        first:strands[over][i], last:strands[over][i + 1], fraction:sample - i,
+        support:[strands[a][i], strands[a][i + 1], strands[b][i], strands[b][i + 1]]
+      });
       const start = Math.max(0, Math.floor(sample - .035 * samples));
       const end = Math.min(samples, Math.ceil(sample + .035 * samples));
       const points = strands[over].slice(start, end + 1);
@@ -400,8 +423,23 @@ function draw() {
       for (const point of points) deform(point, step);
     }
   }
-  drawing = {points, paths, ropes, controls, braid, bridgeLayer, knotCrossings, controlStrand:middle};
+  drawing = {points, paths, ropes, controls, braid, bridgeLayer, closedCrossings, controlStrand:middle};
   paint();
+}
+
+function updateCrossingControls() {
+  const knot = mode === 'knot';
+  $('dragHint').textContent = (showCrossings.checked
+    ? knot
+      ? '白丸をドラッグして結び目を移動。ひもの途中をドラッグすると、その付近が曲がります。'
+      : '白丸をドラッグして交差点を移動。ひもの途中をドラッグすると、その付近が曲がります。'
+    : '交差点は固定されています。ひもの途中をドラッグして曲げられます。') +
+    'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
+  const middle = $('handles').children[1];
+  middle.setAttribute('aria-label', knot
+    ? '結び目を動かす。矢印キーで移動'
+    : 'ひもの変形点 2。矢印キーで移動');
+  middle.toggleAttribute('hidden', knot && !showCrossings.checked);
 }
 
 function update() {
@@ -421,19 +459,9 @@ function update() {
   }
   $('components').textContent = mode === 'braid' ? count() : components;
   $('explanation').textContent = mode === 'braid'
-    ? 'ぴんで留めた両端は固定されています。交差点は、もう一方のひもに沿って動かせます。'
-    : mode === 'knot'
-      ? '交差点をつかむと、輪をつないだまま結び目の位置を変えられます。'
-      : '図の右側で同じ位置にある上下の端を結んでいます。';
-  $('dragHint').textContent = (mode === 'braid'
-    ? 'ひもや交差点を直接つかんでドラッグ。'
-    : mode === 'knot'
-      ? '交差点をドラッグすると結び目が移動し、ひもの途中をドラッグするとその付近が曲がります。'
-      : 'ひもの好きな場所をつかんでドラッグ。') +
-    'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
-  $('handles').children[1].setAttribute('aria-label', mode === 'knot'
-    ? '結び目を動かす。矢印キーで移動'
-    : 'ひもの変形点 2。矢印キーで移動');
+    ? '両端は固定されています。交差の切れ目は、奥を通るひもを表します。'
+    : '図の右側で同じ位置にある上下の端を結んでいます。';
+  updateCrossingControls();
   $('relations').hidden = mode !== 'braid';
   $('closure').hidden = mode === 'braid';
   $('closureText').textContent = mode === 'knot'
@@ -490,15 +518,40 @@ function closestOnRope(rope, {x, y}, best) {
   return nearest;
 }
 
-function knotCenters() {
-  return drawing.knotCrossings.map(({first, last, fraction}) => ({
+function crossingPositions() {
+  if (drawing.braid) {
+    return drawing.frontRopes.map(({crossing}) => ({
+      x:xAt(drawing.braid.strands[crossing.b], crossing.sample),
+      y:topY + crossing.sample * sampleHeight,
+      strand:crossing.a,
+      crossing
+    }));
+  }
+  return drawing.closedCrossings.map(({first, last, fraction}) => ({
     x:mix(first.x, last.x, fraction),
     y:mix(first.y, last.y, fraction)
   }));
 }
 
+function paintCrossingDots() {
+  const layer = $('crossingDots');
+  layer.replaceChildren();
+  if (!showCrossings.checked) return;
+  for (const {x, y} of crossingPositions()) {
+    element('circle', {cx:x, cy:y, r:8, fill:'none', stroke:'#fff',
+      'stroke-width':2, 'vector-effect':'non-scaling-stroke'}, layer);
+  }
+}
+
+function crossingAnchors() {
+  return crossingPositions().map(({x, y}, i) => ({
+    x, y, radius:1 + Math.max(...drawing.closedCrossings[i].support.map(point =>
+      Math.hypot(point.x - x, point.y - y)))
+  }));
+}
+
 function knotGesture() {
-  const centers = knotCenters();
+  const centers = crossingPositions();
   function range(axis, end) {
     const values = centers.map(point => point[axis]);
     const low = Math.min(...values);
@@ -540,25 +593,20 @@ function moveKnot(gesture, dx, dy) {
 }
 
 function closestPoint(pointer, tolerance) {
-  if (drawing.knotCrossings.length) {
-    const radius = tolerance > 12 ? 24 : 14;
-    const hit = knotCenters().find(({x, y}) => (x - pointer.x) ** 2 + (y - pointer.y) ** 2 < radius ** 2);
-    if (hit) return {...hit, knot:true};
+  let nearestCrossing = null;
+  let closest = (tolerance > 12 ? 24 : 12) ** 2;
+  for (const point of crossingPositions()) {
+    const distance = (point.x - pointer.x) ** 2 + (point.y - pointer.y) ** 2;
+    if (distance < closest) {
+      nearestCrossing = point;
+      closest = distance;
+    }
+  }
+  if (nearestCrossing) {
+    return showCrossings.checked ? {...nearestCrossing, knot:mode === 'knot'} : null;
   }
   if (drawing.braid) {
     // Hit the visible over-strand first where the two strands overlap.
-    let nearestCrossing = null;
-    let best = (tolerance > 12 ? 21 : 10) ** 2;
-    for (const {crossing} of drawing.frontRopes) {
-      const x = xAt(drawing.braid.strands[crossing.b], crossing.sample);
-      const y = topY + crossing.sample * sampleHeight;
-      const distance = (x - pointer.x) ** 2 + (y - pointer.y) ** 2;
-      if (distance < best) {
-        nearestCrossing = {x, y, strand:crossing.a, crossing};
-        best = distance;
-      }
-    }
-    if (nearestCrossing) return nearestCrossing;
     for (const {points, strand} of drawing.frontRopes) {
       const hit = closestOnRope(points, pointer, 4 ** 2);
       if (hit) return {...hit, strand};
@@ -580,8 +628,9 @@ function move(center, dx, dy) {
   const distance = Math.hypot(dx, dy);
   if (!distance || moving) return;
   const steps = Math.ceil(distance / 12);
+  const anchors = !drawing.braid && !showCrossings.checked ? crossingAnchors() : null;
   for (let i = 0; i < steps; i++) {
-    const step = {x:center.x, y:center.y, dx:dx / steps, dy:dy / steps, strand:center.strand};
+    const step = {x:center.x, y:center.y, dx:dx / steps, dy:dy / steps, strand:center.strand, anchors};
     deformation.push(step);
     if (drawing.braid) {
       deformStrand(drawing.braid, step);
@@ -617,7 +666,7 @@ for (let i = 0; i < markers.length; i++) {
     if (!delta || drag) return;
     event.preventDefault();
     if (mode === 'knot' && i === 1) {
-      moveKnot(knotGesture(), ...delta);
+      if (showCrossings.checked) moveKnot(knotGesture(), ...delta);
     } else {
       const {x, y} = drawing.controls[i];
       move({x, y, strand:drawing.controlStrand}, ...delta);
@@ -680,6 +729,16 @@ for (const name of ['pointerup','pointercancel','lostpointercapture']) {
     surface.style.cursor = event.pointerType !== 'touch' && grabPoint(event) ? 'grab' : '';
   });
 }
+showCrossings.addEventListener('change', () => {
+  const pointerId = drag?.id;
+  drag = null;
+  if (pointerId !== undefined && surface.hasPointerCapture(pointerId)) {
+    surface.releasePointerCapture(pointerId);
+  }
+  surface.style.cursor = '';
+  updateCrossingControls();
+  paintCrossingDots();
+});
 for (const button of document.querySelectorAll('[data-mode]')) {
   button.addEventListener('click', () => { if (mode !== button.dataset.mode) {mode = button.dataset.mode; reset();} });
 }
