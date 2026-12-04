@@ -114,7 +114,10 @@ dialog::backdrop{background:#090d17c9}dialog h2{margin:0 0 16px;font-size:22px}
 <aside>
 <section class="card"><h2>いまの図</h2><div class="formula" id="word" aria-label="組みひもの式"></div><div class="stats"><div class="stat">交差の数<strong id="crossings"></strong></div><div class="stat" id="componentsWrap"><span id="componentsLabel"></span><strong id="components"></strong></div></div><p id="explanation"></p></section>
 <section class="card" id="relations"><h2>組みひもの実験</h2><button class="relation" data-lesson="slide" aria-pressed="true">３本の交差をずらす</button><button class="relation" data-lesson="cancel" aria-pressed="false">逆向きの交差をほどく</button><button class="relation" data-lesson="hop" aria-pressed="false">ひもを飛び越える</button><p id="lessonText"></p><button class="apply" id="apply"></button></section>
-<section class="card" id="closure" hidden><h2>端をつなぐと？</h2><p id="closureText"></p></section>
+<section class="card" id="closure" hidden><h2>端をつなぐと？</h2><p id="closureText"></p>
+<button class="relation" id="selfTwist" type="button">同じひもを飛び越える</button>
+<p id="twistText" role="status" hidden></p>
+</section>
 </aside>
 </div>
 </main>
@@ -585,8 +588,8 @@ function paintLiftedSpan() {
   const {strand, y} = drag.center;
   const center = (y - topY) / sampleHeight;
   const margin = 39 / sampleHeight;
-  const start = Math.max(0, Math.floor(center - margin));
-  const end = Math.min(samples, Math.ceil(center + margin));
+  const start = Math.max(drag.wordSpan?.low ?? 0, Math.floor(center - margin));
+  const end = Math.min(drag.wordSpan?.high ?? samples, Math.ceil(center + margin));
   const points = drawing.braid.strands[strand].slice(start, end + 1);
   const d = polyline(points);
   const shadow = stroke('#080a11', 10, layer);
@@ -681,11 +684,125 @@ function paintDiagramCrossings() {
     stroke(color(over), 7, bridgeLayer).setAttribute('d', d);
     drawing.frontRopes.unshift({points, strand:over, crossing});
   }
-  $('crossings').textContent = crosses.length;
+  const twist = closed?.twist;
+  if (twist) {
+    const root = twist.overFirst ? twist.first : twist.second;
+    const points = closed.returns[0].slice(root - 5, root + 6);
+    const d = polyline(points);
+    stroke(paper, 16, bridgeLayer).setAttribute('d', d);
+    stroke(drawing.paths[0].strokes[0].getAttribute('stroke'), 7, bridgeLayer).setAttribute('d', d);
+  }
+  $('crossings').textContent = crosses.length + Number(Boolean(twist));
+  if (closed) {
+    $('selfTwist').textContent = twist ? '小さな輪を戻す' : '同じひもを飛び越える';
+    $('twistText').hidden = !twist;
+    if (twist) $('twistText').textContent = '同じひもが自分の上を通り、交差が1つ増えました。';
+  }
   if (braid && !moving) {
     const text = formatWord(braidSequence(crosses, braid.strands));
     if ($('word').textContent !== text) $('word').textContent = text;
   }
+}
+
+function makeSelfTwist(rope, fixedRopes) {
+  if (rope.length < 5) return null;
+
+  const cumulative = [0];
+  for (let i = 1; i < rope.length; i++) {
+    cumulative.push(cumulative[i - 1] + Math.hypot(
+      rope[i].x - rope[i - 1].x, rope[i].y - rope[i - 1].y));
+  }
+
+  // Use the vertical part of the outer arc, near the middle of the board.
+  const middle = boardHeight / 2;
+  const rightmost = Math.max(...rope.map(point => point.x));
+  const candidates = rope.map((point, index) => ({point, index}))
+    .filter(({point}) => Math.abs(point.y - middle) <= 80 && point.x >= rightmost - 42)
+    .sort((a, b) =>
+      (Math.abs(a.point.y - middle) + 2 * (rightmost - a.point.x)) -
+      (Math.abs(b.point.y - middle) + 2 * (rightmost - b.point.x)));
+  const fixed = fixedRopes.filter(path => path !== rope);
+
+  const along = t => t + .36 * Math.sin(2 * Math.PI * t);
+  const outward = t => .42 * Math.sin(Math.PI * t) ** 2;
+  let low = 0;
+  let high = .25;
+  for (let i = 0; i < 40; i++) {
+    const t = (low + high) / 2;
+    if (along(t) < .5) low = t;
+    else high = t;
+  }
+  const firstTime = (low + high) / 2;
+  const secondTime = 1 - firstTime;
+  const parameters = Array.from({length:47}, (_, index) => (index + 1) / 48);
+  parameters.push(firstTime, secondTime);
+  parameters.sort((a, b) => a - b);
+
+  const turn = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  function intersects(a, b, c, d) {
+    if (Math.max(a.x, b.x) < Math.min(c.x, d.x) ||
+        Math.max(c.x, d.x) < Math.min(a.x, b.x) ||
+        Math.max(a.y, b.y) < Math.min(c.y, d.y) ||
+        Math.max(c.y, d.y) < Math.min(a.y, b.y)) return false;
+    const side = value => Math.abs(value) < 1e-7 ? 0 : Math.sign(value);
+    return side(turn(a, b, c)) * side(turn(a, b, d)) <= 0 &&
+      side(turn(c, d, a)) * side(turn(c, d, b)) <= 0;
+  }
+
+  function hitsPath(a, b, path, skipFirst, skipLast) {
+    for (let i = 1; i < path.length; i++) {
+      if (i === skipFirst || i === skipLast) continue;
+      if (intersects(a, b, path[i - 1], path[i])) return true;
+    }
+    return false;
+  }
+
+  function clear(points, first, second, start, end) {
+    const before = rope.slice(0, start + 1);
+    const after = rope.slice(end);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      // At each seam only the shared endpoint is allowed to meet the old arc.
+      if (hitsPath(a, b, before, i === 1 ? before.length - 1 : -1) ||
+          hitsPath(a, b, after, i === points.length - 1 ? 1 : -1) ||
+          fixed.some(path => hitsPath(a, b, path))) return false;
+      for (let j = 1; j < i - 1; j++) {
+        const atFirst = j === first || j === first + 1;
+        const atSecond = i === second || i === second + 1;
+        if (!atFirst || !atSecond) {
+          if (intersects(a, b, points[j - 1], points[j])) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  for (const {index} of candidates) {
+    let start = index;
+    let end = index;
+    while (start > 1 && cumulative[index] - cumulative[start] < 38) start--;
+    while (end < rope.length - 2 && cumulative[end] - cumulative[index] < 38) end++;
+    const a = rope[start], b = rope[end];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 55 || length > 95 || Math.abs(dy) < length * .65) continue;
+    const previous = rope[start - 1], next = rope[end + 1];
+    if (dx * (a.x - previous.x) + dy * (a.y - previous.y) <= 0 ||
+        dx * (next.x - b.x) + dy * (next.y - b.y) <= 0) continue;
+    const nx = Math.abs(dy), ny = -Math.sign(dy) * dx;
+    const position = (u, v) => ({x:a.x + u * dx + v * nx, y:a.y + u * dy + v * ny});
+    const crossing = position(.5, outward(firstTime));
+    const points = [a, ...parameters.map(t =>
+      t === firstTime || t === secondTime ? {...crossing} : position(along(t), outward(t))), b];
+    if (points.some(({x, y}) => x < 12 || x > boardWidth - 12 || y < 12 || y > boardHeight - 12)) continue;
+    const first = parameters.indexOf(firstTime) + 1;
+    const second = parameters.indexOf(secondTime) + 1;
+    if (clear(points, first, second, start, end)) return {start, end, points, first, second};
+  }
+
+  return null;
 }
 
 function draw() {
@@ -718,12 +835,14 @@ function draw() {
   });
 
   const braid = mode === 'braid' ? {strands} : null;
-  const closed = braid ? null : {strands, returns:ropes.slice(0, count()), overs:left.overs};
+  const closed = braid ? null : {
+    strands, returns:ropes.slice(0, count()), overs:left.overs, twist:existingClosed?.twist ?? null
+  };
   const bridgeLayer = element('g', {'aria-hidden':'true'});
   if (braid) {
     replayBraid(braid);
   } else {
-    closed.rightLimits = returnLimits(closed.returns);
+    refreshReturnLimits(closed);
     prepareBraid(closed);
   }
 
@@ -742,9 +861,12 @@ function draw() {
 
 function updateCrossingControls() {
   const knotHasCrossings = mode === 'knot' && knots[knotSetting].word.length > 0;
+  const showCrossingHint = mode !== 'knot' || knotHasCrossings || Boolean(drawing?.closed?.twist);
   let hint = '交差点は固定されています。ひもの途中をドラッグして曲げられます。';
   if (editingWord()) {
-    hint = '押した順に、上から下へ交差が入ります。ひもの途中をドラッグすると形を変えられます。';
+    hint = showCrossings.checked
+      ? 'ボタンで交差を入力できます。ひもの途中を横に引くと、その部分が持ち上がって別のひもの手前を通ります。'
+      : 'ボタンで交差を入力できます。ひもの途中をドラッグすると形を変えられます。';
   } else if (mode === 'knot' && !knotHasCrossings) {
     hint = 'ひもの途中をドラッグして輪の形を変えられます。';
   } else if (showCrossings.checked) {
@@ -758,7 +880,7 @@ function updateCrossingControls() {
       hint = 'ひもの途中を別のひもの向こう側へ引くと交差が2つ増え、引き戻すと減ります。';
     }
   }
-  if (showCrossings.checked && !(mode === 'knot' && !knotHasCrossings)) {
+  if (showCrossings.checked && showCrossingHint) {
     hint += '白丸を押して選び、「上下を変更する」で入れ替えます。ドラッグすると位置が動きます。';
   }
   $('dragHint').textContent = hint + 'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
@@ -896,19 +1018,26 @@ function closestOnRope(rope, point, best) {
   return nearest;
 }
 
+function twistPosition(closed) {
+  const {x, y} = closed.returns[0][closed.twist.first];
+  return {x, y, returnIndex:0, selfTwist:true};
+}
+
 function crossingPositions() {
   const model = drawing.braid ?? drawing.closed;
-  return drawing.frontRopes.map(({crossing, strand}) => ({
+  const positions = drawing.frontRopes.map(({crossing, strand}) => ({
     x:xAt(model.strands[strand], crossing.sample),
     y:topY + crossing.sample * sampleHeight,
     strand,
     crossing
   }));
+  if (drawing.closed?.twist) positions.push(twistPosition(drawing.closed));
+  return positions;
 }
 
 function centralKnotCrossing() {
   if (mode !== 'knot') return null;
-  const positions = crossingPositions().sort((a, b) => a.y - b.y);
+  const positions = crossingPositions().filter(point => point.crossing).sort((a, b) => a.y - b.y);
   return positions[Math.floor(positions.length / 2)] ?? null;
 }
 
@@ -920,6 +1049,12 @@ function updateReplayLabel() {
 
 function flipCrossing(point) {
   if (moving || drag || !showCrossings.checked) return;
+  if (point.selfTwist && drawing.closed?.twist) {
+    const twist = drawing.closed.twist;
+    twist.overFirst = !twist.overFirst;
+    paint();
+    return;
+  }
   if (drawing.braid) {
     const braid = drawing.braid;
     const ordered = braid.crossings.slice().sort((a, b) => a.sample - b.sample);
@@ -954,8 +1089,8 @@ function flipCrossing(point) {
   update();
 }
 
-function crossingKey({crossing}) {
-  return [crossing.a, crossing.b, crossing.occurrence].join(':');
+function crossingKey({crossing, selfTwist}) {
+  return selfTwist ? 'self' : [crossing.a, crossing.b, crossing.occurrence].join(':');
 }
 
 function selectCrossing(point) {
@@ -1032,14 +1167,25 @@ function move(center, dx, dy) {
   const {braid, closed} = drawing;
   if (center.returnIndex !== undefined) {
     const rope = closed.returns[center.returnIndex];
-    const obstacles = fixedSegments(drawing.ropes, rope);
+    const {twist} = closed;
+    const fixed = drawing.ropes.slice();
+    const movesTwist = twist && center.returnIndex === 0;
+    if (twist && !movesTwist) fixed.push(twist.original);
+    if (movesTwist && !showCrossings.checked) {
+      const anchor = twistPosition(closed);
+      fixed.push([anchor, anchor]);
+    }
+    const obstacles = fixedSegments(fixed, rope);
     const steps = Math.ceil(distance / 8);
     for (let i = 0; i < steps; i++) {
       const step = {x:center.x, y:center.y, dx:dx / steps, dy:dy / steps};
       for (let j = 1; j < rope.length - 1; j++) deformReturn(rope[j], step, obstacles);
+      if (movesTwist) {
+        for (let j = 1; j < twist.original.length - 1; j++) deformReturn(twist.original[j], step, obstacles);
+      }
       deformReturn(center, step, obstacles);
     }
-    closed.rightLimits = returnLimits(closed.returns);
+    refreshReturnLimits(closed);
     paint();
     return;
   }
@@ -1064,6 +1210,55 @@ function move(center, dx, dy) {
     selectedCrossing = null;
     prepareBraid(braid);
   }
+  paint();
+}
+
+function beginWordSpan(center) {
+  const braid = drawing.braid;
+  const height = (center.y - topY) / sampleHeight;
+  let low = 0, high = samples;
+  for (const crossing of braid.crossings) {
+    const participates = crossing.a === center.strand || crossing.b === center.strand;
+    if (participates && overStrand(crossing) === center.strand) continue;
+    // A lifted section stops before an existing underpass or an intersection
+    // between two stationary strands.
+    if (crossing.sample < height) low = Math.max(low, crossing.segment);
+    else high = Math.min(high, crossing.before);
+  }
+  if (height <= low || height >= high) return null;
+  const fixed = new Map(braid.crossings.filter(c => c.sample <= low || c.sample >= high)
+    .map(c => [c.a + ':' + c.b + ':' + c.sample, overStrand(c)]));
+  return {low, high, y:center.y, strand:center.strand, fixed,
+    original:braid.strands[center.strand].map(({x}) => ({x}))};
+}
+
+function moveWordSpan(span, dx, dy) {
+  const braid = drawing.braid;
+  const rope = braid.strands[span.strand];
+  const previous = rope.map(point => point.x);
+  for (let i = span.low + 1; i < span.high; i++) {
+    const distance = Math.min(i - span.low, span.high - i) * sampleHeight;
+    const weight = falloff((rope[i].y - span.y) ** 2) * smooth(Math.min(1, distance / 24));
+    const from = Math.max(span.low, Math.min(span.high, i - dy * weight / sampleHeight));
+    rope[i].x = Math.max(16, Math.min(boardWidth - 16, xAt(span.original, from) + dx * weight));
+  }
+  const crossings = findCrossings(braid.strands);
+  for (const crossing of crossings) {
+    const key = crossing.a + ':' + crossing.b + ':' + crossing.sample;
+    crossing.over = span.fixed.get(key) ?? span.strand;
+  }
+  const word = braidSequence(crossings, braid.strands);
+  if (!word) {
+    rope.forEach((point, i) => { point.x = previous[i]; });
+    return;
+  }
+  wordsByCount.set(strandSetting, word);
+  selectedCrossing = null;
+  deformation.length = 0;
+  drag.center.y = Math.max(topY + span.low * sampleHeight,
+    Math.min(topY + span.high * sampleHeight, span.y + dy));
+  prepareBraid(braid);
+  updateWordEditor();
   paint();
 }
 
@@ -1130,10 +1325,15 @@ surface.addEventListener('pointerdown', event => {
   surface.setPointerCapture(event.pointerId);
   drag = {
     id:event.pointerId, center, pointer:pointer(event),
-    crossingTap:Boolean(center.crossing),
+    crossingTap:Boolean(center.crossing || center.selfTwist),
     startX:event.clientX, startY:event.clientY
   };
   if (center.crossing) drag.slide = beginCrossingSlide(center);
+  if (!center.crossing && editingWord() && showCrossings.checked) {
+    drag.wordSpan = beginWordSpan(center);
+    drag.lift = Boolean(drag.wordSpan);
+    paintLiftedSpan();
+  }
   if (!center.crossing && drawing.braid && !editingWord() && !flippedBraidWord && lesson === 'hop' && showCrossings.checked) {
     if (!drawing.braid.crossings.length) hopFront = center.strand;
     drag.lift = center.strand === hopFront;
@@ -1163,6 +1363,8 @@ surface.addEventListener('pointermove', event => {
   const dy = y - drag.pointer.y;
   if (drag.slide) {
     moveCrossing(drag.slide, dx, dy);
+  } else if (drag.wordSpan) {
+    moveWordSpan(drag.wordSpan, dx, dy);
   } else {
     move(drag.center, dx, dy);
     drag.pointer = {x, y};
@@ -1227,6 +1429,37 @@ $('generators').addEventListener('click', event => {
 });
 $('undoLetter').addEventListener('click', () => changeInputWord(inputWord().slice(0, -1)));
 $('clearLetters').addEventListener('click', () => changeInputWord([]));
+
+function refreshReturnLimits(closed) {
+  const {returns, twist} = closed;
+  closed.rightLimits = returnLimits(twist ? [...returns, twist.original] : returns);
+}
+
+$('selfTwist').addEventListener('click', () => {
+  const closed = drawing.closed;
+  if (!closed || drag || moving) return;
+  const rope = closed.returns[0];
+  if (closed.twist) {
+    const {start, length, original} = closed.twist;
+    rope.splice(start, length, ...original);
+    closed.twist = null;
+  } else {
+    const result = makeSelfTwist(rope, drawing.ropes);
+    if (!result) {
+      $('twistText').textContent = '小さな輪を作る場所が足りません。右側のひもを少し伸ばしてから試してください。';
+      $('twistText').hidden = false;
+      return;
+    }
+    const {start, end, points, first, second} = result;
+    const original = rope.slice(start, end + 1);
+    closed.twist = {start, length:points.length, original, first:start + first,
+      second:start + second, overFirst:true};
+    rope.splice(start, original.length, ...points);
+  }
+  refreshReturnLimits(closed);
+  updateCrossingControls();
+  paint();
+});
 
 $('changeCrossing').addEventListener('click', () => {
   if (selectedCrossing === null) return;
