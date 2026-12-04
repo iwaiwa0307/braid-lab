@@ -865,7 +865,7 @@ function updateCrossingControls() {
   let hint = '交差点は固定されています。ひもの途中をドラッグして曲げられます。';
   if (editingWord()) {
     hint = showCrossings.checked
-      ? 'ボタンで交差を入力できます。ひもの途中を横に引くと、その部分が持ち上がって別のひもの手前を通ります。'
+      ? 'ひもの途中を横に引いて交差を増やせます。逆向きの交差が続くときは、2つの交差の間をつかんで引き戻すと消せます。'
       : 'ボタンで交差を入力できます。ひもの途中をドラッグすると形を変えられます。';
   } else if (mode === 'knot' && !knotHasCrossings) {
     hint = 'ひもの途中をドラッグして輪の形を変えられます。';
@@ -1216,19 +1216,30 @@ function move(center, dx, dy) {
 function beginWordSpan(center) {
   const braid = drawing.braid;
   const height = (center.y - topY) / sampleHeight;
+  const crossings = braid.crossings;
+  const next = crossings.findIndex(c => c.sample > height);
+  const above = crossings[next - 1];
+  const below = crossings[next];
+  const under = Boolean(above && below && above.a === below.a && above.b === below.b &&
+    (above.a === center.strand || above.b === center.strand) &&
+    overStrand(above) === overStrand(below) && overStrand(above) !== center.strand);
+
   let low = 0, high = samples;
-  for (const crossing of braid.crossings) {
+  for (const crossing of crossings) {
     const participates = crossing.a === center.strand || crossing.b === center.strand;
-    if (participates && overStrand(crossing) === center.strand) continue;
-    // A lifted section stops before an existing underpass or an intersection
-    // between two stationary strands.
+    const movable = under
+      ? crossing === above || crossing === below
+      : participates && overStrand(crossing) === center.strand;
+    if (movable) continue;
+    // A span may pass over, or retract under, while the surrounding crossings
+    // keep both their positions and their over-strands.
     if (crossing.sample < height) low = Math.max(low, crossing.segment);
     else high = Math.min(high, crossing.before);
   }
   if (height <= low || height >= high) return null;
-  const fixed = new Map(braid.crossings.filter(c => c.sample <= low || c.sample >= high)
+  const fixed = new Map(crossings.filter(c => c.sample <= low || c.sample >= high)
     .map(c => [c.a + ':' + c.b + ':' + c.sample, overStrand(c)]));
-  return {low, high, y:center.y, strand:center.strand, fixed,
+  return {low, high, y:center.y, strand:center.strand, under, fixed,
     original:braid.strands[center.strand].map(({x}) => ({x}))};
 }
 
@@ -1245,7 +1256,8 @@ function moveWordSpan(span, dx, dy) {
   const crossings = findCrossings(braid.strands);
   for (const crossing of crossings) {
     const key = crossing.a + ':' + crossing.b + ':' + crossing.sample;
-    crossing.over = span.fixed.get(key) ?? span.strand;
+    const other = crossing.a === span.strand ? crossing.b : crossing.a;
+    crossing.over = span.fixed.get(key) ?? (span.under ? other : span.strand);
   }
   const word = braidSequence(crossings, braid.strands);
   if (!word) {
@@ -1331,7 +1343,7 @@ surface.addEventListener('pointerdown', event => {
   if (center.crossing) drag.slide = beginCrossingSlide(center);
   if (!center.crossing && editingWord() && showCrossings.checked) {
     drag.wordSpan = beginWordSpan(center);
-    drag.lift = Boolean(drag.wordSpan);
+    drag.lift = Boolean(drag.wordSpan && !drag.wordSpan.under);
     paintLiftedSpan();
   }
   if (!center.crossing && drawing.braid && !editingWord() && !flippedBraidWord && lesson === 'hop' && showCrossings.checked) {
