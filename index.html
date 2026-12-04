@@ -40,14 +40,14 @@ aside{display:grid;gap:14px}.card{padding:16px 18px}.card p{margin:8px 0 0;color
 <div class="drawing"><svg id="surface" viewBox="0 0 720 470" aria-label="ドラッグできるひもの図">
 <defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#36425b"/></pattern></defs>
 <rect width="720" height="470" fill="url(#dots)" opacity=".68"/>
-<g id="diagram"></g><g id="crossingDots" aria-hidden="true" pointer-events="none"></g><g id="handles"></g>
+<g id="diagram"></g><g id="liftedSpan" aria-hidden="true" pointer-events="none"></g><g id="crossingDots" aria-hidden="true" pointer-events="none"></g><g id="handles"></g>
 </svg></div>
 <div class="legend" id="legend"></div>
 <div class="hint" id="dragHint"></div>
 </section>
 <aside>
 <section class="card"><h2>いまの図</h2><div class="formula" id="word" aria-label="組みひもの式"></div><div class="stats"><div class="stat">交差の数<strong id="crossings"></strong></div><div class="stat" id="componentsWrap"><span id="componentsLabel"></span><strong id="components"></strong></div></div><p id="explanation"></p></section>
-<section class="card" id="relations"><h2>組みひもの関係式</h2><button class="relation" data-lesson="slide" aria-pressed="true">３本の交差をずらす</button><button class="relation" data-lesson="cancel" aria-pressed="false">逆向きの交差をほどく</button><p id="lessonText"></p><button class="apply" id="apply"></button></section>
+<section class="card" id="relations"><h2>組みひもの実験</h2><button class="relation" data-lesson="slide" aria-pressed="true">３本の交差をずらす</button><button class="relation" data-lesson="cancel" aria-pressed="false">逆向きの交差をほどく</button><button class="relation" data-lesson="hop" aria-pressed="false">ひもを飛び越える</button><p id="lessonText"></p><button class="apply" id="apply"></button></section>
 <section class="card" id="closure" hidden><h2>端をつなぐと？</h2><p id="closureText"></p></section>
 </aside>
 </div>
@@ -70,9 +70,10 @@ const sampleHeight = (bottomY - topY) / samples;
 const deformation = [];
 const markers = [.18, .5, .82];
 const titles = {braid: '組みひもの変形', knot: '三葉結び目', link: 'ホップリンク'};
-const words = {slide: [[1, 2, 1], [2, 1, 2]], cancel: [[1, -1], []], knot: [[1, 1, 1]], link: [[1, 1]]};
+const words = {slide: [[1, 2, 1], [2, 1, 2]], cancel: [[1, -1], []], hop: [[]], knot: [[1, 1, 1]], link: [[1, 1]]};
 let mode = 'braid';
 let lesson = 'slide';
+let hopFront = 0;
 let phase = 0;
 let moving = false;
 let animation = 0;
@@ -81,6 +82,10 @@ let drawing;
 
 function count() {
   return mode === 'braid' && lesson === 'slide' ? 3 : 2;
+}
+
+function overStrand(crossing) {
+  return lesson === 'hop' ? hopFront : crossing.a;
 }
 
 function tracks(word) {
@@ -232,7 +237,8 @@ function prepareBraid(braid) {
 }
 
 function slideCrossing(strands, crossings, crossing, offset, original) {
-  const {a, sample} = crossing;
+  const {sample} = crossing;
+  const movingStrand = overStrand(crossing);
   let low = 0;
   let high = samples;
   for (const other of crossings) {
@@ -243,10 +249,10 @@ function slideCrossing(strands, crossings, crossing, offset, original) {
   }
   const target = Math.max(Math.min(sample, low + 7),
     Math.min(Math.max(sample, high - 7), sample + offset));
-  const fixed = strands.filter((_, strand) => strand !== a);
+  const fixed = strands.filter((_, strand) => strand !== movingStrand);
   for (let i = low + 1; i < high; i++) {
     if (target === sample) {
-      strands[a][i].x = original[i].x;
+      strands[movingStrand][i].x = original[i].x;
       continue;
     }
     const source = i < target
@@ -266,7 +272,7 @@ function slideCrossing(strands, crossings, crossing, offset, original) {
       }
     }
     // Move the selected strand between the unchanged strands at the new height.
-    strands[a][i].x = mix(nextLeft, nextRight, (x - left) / (right - left));
+    strands[movingStrand][i].x = mix(nextLeft, nextRight, (x - left) / (right - left));
   }
   return target - sample;
 }
@@ -289,7 +295,7 @@ function replayBraid(braid) {
     const {a,b,occurrence} = step.crossing;
     const found = braid.crossings.find(c => c.a === a && c.b === b && c.occurrence === occurrence);
     if (!found) continue;
-    const original = braid.strands[a].map(({x}) => ({x}));
+    const original = braid.strands[overStrand(found)].map(({x}) => ({x}));
     slideCrossing(braid.strands, braid.crossings, found, step.offset, original);
     refresh = true;
   }
@@ -338,6 +344,7 @@ function paint() {
     for (const path of strokes) path.setAttribute('d', d);
   }
   if (drawing.braid) paintBraidCrossings();
+  paintLiftedSpan();
   paintCrossingDots();
   [...$('handles').children].forEach((handle, i) => {
     const {x, y} = drawing.controls[i];
@@ -345,15 +352,38 @@ function paint() {
   });
 }
 
+function paintLiftedSpan() {
+  const layer = $('liftedSpan');
+  layer.replaceChildren();
+  if (!drag?.lift) return;
+  const {strand, y} = drag.center;
+  const center = (y - topY) / sampleHeight;
+  const margin = 39 / sampleHeight;
+  const start = Math.max(0, Math.floor(center - margin));
+  const end = Math.min(samples, Math.ceil(center + margin));
+  const points = drawing.braid.strands[strand].slice(start, end + 1);
+  const d = polyline(points);
+  const shadow = stroke('#080a11', 10, layer);
+  shadow.setAttribute('d', d);
+  shadow.setAttribute('transform', 'translate(6 8)');
+  shadow.setAttribute('opacity', '.7');
+  const edge = stroke('#f2f7ff', 9, layer);
+  edge.setAttribute('d', d);
+  edge.setAttribute('opacity', '.7');
+  stroke(color(strand), 6, layer).setAttribute('d', d);
+}
+
 function braidWord(crossings, strands) {
   const order = strands.map((_, i) => i);
   const letters = [];
-  for (const {a, b} of crossings.slice().sort((a, b) => a.sample - b.sample)) {
+  for (const crossing of crossings.slice().sort((a, b) => a.sample - b.sample)) {
+    const {a, b} = crossing;
     const first = order.indexOf(a);
     const second = order.indexOf(b);
     if (Math.abs(first - second) !== 1) return '交差が重なっています';
     const position = Math.min(first, second);
-    letters.push((position === 0 ? 'σ₁' : 'σ₂') + (first > second ? '⁻¹' : ''));
+    const negative = order[position] !== overStrand(crossing);
+    letters.push((position === 0 ? 'σ₁' : 'σ₂') + (negative ? '⁻¹' : ''));
     [order[first], order[second]] = [order[second], order[first]];
   }
   return letters.join(' ') || 'e（単位元）';
@@ -365,14 +395,15 @@ function paintBraidCrossings() {
   drawing.frontRopes = [];
   const crosses = braid.crossings.slice().sort((a, b) => b.a - a.a);
   for (const crossing of crosses) {
-    const {a, sample} = crossing;
+    const {sample} = crossing;
+    const over = overStrand(crossing);
     const start = Math.max(0, Math.floor(sample - .035 * samples));
     const end = Math.min(samples, Math.ceil(sample + .035 * samples));
-    const points = braid.strands[a].slice(start, end + 1);
+    const points = braid.strands[over].slice(start, end + 1);
     const d = polyline(points);
     stroke(paper, 16, bridgeLayer).setAttribute('d', d);
-    stroke(color(a), 7, bridgeLayer).setAttribute('d', d);
-    drawing.frontRopes.unshift({points, strand:a, crossing});
+    stroke(color(over), 7, bridgeLayer).setAttribute('d', d);
+    drawing.frontRopes.unshift({points, strand:over, crossing});
   }
   $('crossings').textContent = crosses.length;
   if (!moving) $('word').textContent = braidWord(crosses, braid.strands);
@@ -453,7 +484,9 @@ function updateCrossingControls() {
   const knot = mode === 'knot';
   $('dragHint').textContent = (showCrossings.checked
     ? mode === 'braid'
-      ? 'ひもの途中を別のひもの向こう側へ引くと交差が2つ増え、引き戻すと減ります。白丸は交差点の位置を動かします。'
+      ? lesson === 'hop'
+        ? 'ひもの途中をつかんで横にドラッグ。影がついた部分が持ち上がっています。'
+        : 'ひもの途中を別のひもの向こう側へ引くと交差が2つ増え、引き戻すと減ります。白丸は交差点の位置を動かします。'
       : '白丸をつかむと、その交差点の周辺だけが動きます。'
     : '交差点は固定されています。ひもの途中をドラッグして曲げられます。') +
     'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
@@ -465,7 +498,7 @@ function updateCrossingControls() {
 }
 
 function update() {
-  $('example').textContent = titles[mode];
+  $('example').textContent = mode === 'braid' && lesson === 'hop' ? 'ひもを飛び越える' : titles[mode];
   const options = activeWords();
   const current = options[phase === 1 ? 1 : 0];
   const shape = tracks(current);
@@ -491,7 +524,10 @@ function update() {
     : '交差が２つある２本の組みひもを閉じると、２本の輪が１回絡んだホップリンクになります。';
   $('lessonText').textContent = lesson === 'slide'
     ? 'σ₁ σ₂ σ₁ と σ₂ σ₁ σ₂ は同じ組みひもです。途中で３本が図の同じ位置に重なって見えますが、奥行きが違います。'
-    : 'σ₁ σ₁⁻¹ = e。逆向きの交差が続くと、ひもをすり抜けさせずに２つの交差を消せます。';
+    : lesson === 'hop'
+      ? 'どちらかのひもを、もう一方の向こう側まで引くと、その部分が手前を通ります。交差がなくなると、持ち上げるひもを選び直せます。'
+      : 'σ₁ σ₁⁻¹ = e。逆向きの交差が続くと、ひもをすり抜けさせずに２つの交差を消せます。';
+  $('apply').hidden = lesson === 'hop';
   $('apply').textContent = phase === 1 ? '逆向きに再生' : '連続変形を再生';
   $('apply').disabled = moving;
   for (const button of document.querySelectorAll('[data-mode], [data-lesson]')) {
@@ -512,6 +548,7 @@ function reset() {
   cancelAnimationFrame(animation);
   moving = false;
   phase = 0;
+  hopFront = 0;
   deformation.length = 0;
   drag = null;
   surface.style.cursor = '';
@@ -542,10 +579,10 @@ function closestOnRope(rope, {x, y}, best) {
 
 function crossingPositions() {
   if (drawing.braid) {
-    return drawing.frontRopes.map(({crossing}) => ({
-      x:xAt(drawing.braid.strands[crossing.b], crossing.sample),
+    return drawing.frontRopes.map(({crossing, strand}) => ({
+      x:xAt(drawing.braid.strands[strand], crossing.sample),
       y:topY + crossing.sample * sampleHeight,
-      strand:crossing.a,
+      strand,
       crossing
     }));
   }
@@ -611,6 +648,10 @@ function move(center, dx, dy) {
   if (!distance || moving) return;
   const steps = Math.ceil(distance / 12);
   const allowCrossings = Boolean(drawing.braid && showCrossings.checked);
+  if (allowCrossings && lesson === 'hop' && !drawing.braid.crossings.length) {
+    hopFront = center.strand;
+    if (drag) drag.lift = true;
+  }
   const anchors = drawing.braid ? null : crossingAnchors(center.closedIndex);
   for (let i = 0; i < steps; i++) {
     const step = {x:center.x, y:center.y, dx:dx / steps, dy:dy / steps, strand:center.strand, anchors, allowCrossings};
@@ -667,13 +708,19 @@ surface.addEventListener('pointerdown', event => {
   if (center.crossing) {
     const crossing = center.crossing;
     const {a,b,sample} = crossing;
-    const rope = drawing.braid.strands[b];
+    const other = center.strand === a ? b : a;
+    const rope = drawing.braid.strands[other];
     const rise = Math.min(samples, sample + 6) - Math.max(0, sample - 6);
     const slope = (xAt(rope, Math.min(samples, sample + 6)) -
       xAt(rope, Math.max(0, sample - 6))) / (rise * sampleHeight);
     const step = {crossing, offset:0};
-    drag.slide = {step, slope, recorded:false, original:drawing.braid.strands[a].map(({x}) => ({x})),
+    drag.slide = {step, slope, recorded:false, original:drawing.braid.strands[center.strand].map(({x}) => ({x})),
       crossings:drawing.braid.crossings};
+  }
+  if (!center.crossing && drawing.braid && lesson === 'hop' && showCrossings.checked) {
+    if (!drawing.braid.crossings.length) hopFront = center.strand;
+    drag.lift = center.strand === hopFront;
+    paintLiftedSpan();
   }
   surface.style.cursor = 'grabbing';
 });
@@ -707,6 +754,7 @@ for (const name of ['pointerup','pointercancel','lostpointercapture']) {
   surface.addEventListener(name, event => {
     if (drag?.id !== event.pointerId) return;
     drag = null;
+    paintLiftedSpan();
     surface.style.cursor = event.pointerType !== 'touch' && grabPoint(event) ? 'grab' : '';
   });
 }
@@ -718,6 +766,7 @@ showCrossings.addEventListener('change', () => {
   }
   surface.style.cursor = '';
   updateCrossingControls();
+  paintLiftedSpan();
   paintCrossingDots();
 });
 for (const button of document.querySelectorAll('[data-mode]')) {
@@ -728,6 +777,7 @@ for (const button of document.querySelectorAll('[data-lesson]')) {
 }
 $('reset').addEventListener('click', reset);
 $('apply').addEventListener('click', () => {
+  if (lesson === 'hop') return;
   const start = phase;
   const end = 1 - start;
   const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1450;
