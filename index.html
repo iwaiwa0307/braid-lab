@@ -29,7 +29,15 @@ dialog::backdrop{background:#090d17c9}dialog h2{margin:0 0 16px;font-size:22px}
 .settings-field select:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 .settings-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:20px}
 .settings-actions .apply{width:auto;margin:0;padding:7px 14px}
-.relation:disabled{opacity:.5;cursor:default}
+.word-editor{padding:12px 18px 14px;border-top:1px solid var(--border)}
+.word-editor-head{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:9px}
+.word-editor h3{font-size:15px;margin:0}
+.word-actions,.generator-list,.generator-pair{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.generator-list{gap:8px 13px}
+.generator-pair{flex-wrap:nowrap}
+.generator{min-width:47px;min-height:38px;padding:2px 6px;font-size:16px}
+.word-editor button:disabled{opacity:.45;cursor:default}
+@media(max-width:520px){.word-editor{padding-left:12px;padding-right:12px}}
 </style>
 </head>
 <body>
@@ -81,6 +89,16 @@ dialog::backdrop{background:#090d17c9}dialog h2{margin:0 0 16px;font-size:22px}
 <button class="secondary" id="reset">形を戻す</button>
 </div>
 </div>
+<section class="word-editor" id="wordEditor" aria-labelledby="wordEditorTitle" hidden>
+<div class="word-editor-head">
+<h3 id="wordEditorTitle">交差を入力</h3>
+<div class="word-actions">
+<button class="secondary" type="button" id="undoLetter">最後を消す</button>
+<button class="secondary" type="button" id="clearLetters">すべて消す</button>
+</div>
+</div>
+<div class="generator-list" id="generators"></div>
+</section>
 <div class="drawing"><svg id="surface" viewBox="0 0 720 470" aria-label="ドラッグできるひもの図">
 <defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#36425b"/></pattern></defs>
 <rect width="720" height="470" fill="url(#dots)" opacity=".68"/>
@@ -110,9 +128,11 @@ const bottomY = 402;
 const boardWidth = 720;
 const boardHeight = 470;
 const grabRadius = 112;
-const samples = 384;
-const sampleHeight = (bottomY - topY) / samples;
+const defaultSamples = 384;
+let samples = defaultSamples;
+let sampleHeight = (bottomY - topY) / samples;
 const deformation = [];
+const wordsByCount = new Map();
 const markers = [.18, .5, .82];
 const titles = {braid: '組みひもの変形', link: 'ホップリンク'};
 const words = {slide: [[1, 2, 1], [2, 1, 2]], cancel: [[1, -1], []], hop: [[]], link: [[1, 1]]};
@@ -141,6 +161,14 @@ let animation = 0;
 let drag = null;
 let drawing;
 
+function editingWord() {
+  return mode === 'braid' && strandSetting !== 'example';
+}
+
+function inputWord() {
+  return wordsByCount.get(strandSetting) ?? [];
+}
+
 function braidCount() {
   return strandSetting === 'example' ? (lesson === 'slide' ? 3 : 2) : Number(strandSetting);
 }
@@ -151,11 +179,11 @@ function count() {
 }
 
 function depthRank(strand) {
-  return lesson === 'hop' && strand === hopFront ? -1 : strand;
+  return !editingWord() && lesson === 'hop' && strand === hopFront ? -1 : strand;
 }
 
-function overStrand({a, b}) {
-  return depthRank(a) < depthRank(b) ? a : b;
+function overStrand({a, b, over}) {
+  return over ?? (depthRank(a) < depthRank(b) ? a : b);
 }
 
 function tracks(word) {
@@ -172,6 +200,7 @@ function tracks(word) {
 }
 
 function activeWords() {
+  if (editingWord()) return [inputWord()];
   if (mode === 'knot') return [knots[knotSetting].word];
   return words[mode === 'braid' ? lesson : mode];
 }
@@ -294,9 +323,23 @@ function findCrossings(strands) {
   return crossings;
 }
 
+function findBraidCrossings(strands) {
+  const crossings = findCrossings(strands);
+  if (editingWord()) {
+    // In input mode, each typed generator keeps its own over-strand.
+    // Bends and crossing slides preserve the vertical order of generators.
+    const {overs} = tracks(inputWord());
+    crossings.sort((a, b) => a.sample - b.sample).forEach((crossing, i) => {
+      const over = overs[i];
+      if (over === crossing.a || over === crossing.b) crossing.over = over;
+    });
+  }
+  return crossings;
+}
+
 function prepareBraid(braid) {
   const anchors = braid.strands.map(() => [0, samples]);
-  braid.crossings = findCrossings(braid.strands);
+  braid.crossings = findBraidCrossings(braid.strands);
   for (const {a,b,before,segment} of braid.crossings) {
     for (let i = before; i <= segment; i++) {
       anchors[a].push(i);
@@ -517,11 +560,14 @@ function braidSequence(crossings, strands) {
   return letters;
 }
 
+function formatLetter(n) {
+  const subscripts = '₀₁₂₃₄₅';
+  return 'σ' + subscripts[Math.abs(n)] + (n < 0 ? '⁻¹' : '');
+}
+
 function formatWord(sequence) {
   if (!sequence) return '交差が重なっています';
-  const subscripts = '₀₁₂₃₄₅';
-  return sequence.map(n => 'σ' + subscripts[Math.abs(n)] + (n < 0 ? '⁻¹' : ''))
-    .join(' ') || 'e（単位元）';
+  return sequence.map(formatLetter).join(' ') || 'e（単位元）';
 }
 
 function tidy() {
@@ -537,7 +583,7 @@ function tidy() {
   const shape = tracks(sequence);
   const source = horizontalSamples(braid.strands);
   const target = source.map((rope, strand) => rope.map((_, i) => ({x:loc(shape, strand, i / samples)})));
-  const cleaned = braidSequence(findCrossings(target), target);
+  const cleaned = braidSequence(findBraidCrossings(target), target);
   if (!cleaned || cleaned.length !== sequence.length || cleaned.some((n, i) => n !== sequence[i])) {
     feedback.textContent = '交差が密集しています。少し間隔を広げてから、もう一度押してください。';
     feedback.hidden = false;
@@ -578,7 +624,10 @@ function paintBraidCrossings() {
     drawing.frontRopes.unshift({points, strand:over, crossing});
   }
   $('crossings').textContent = crosses.length;
-  if (!moving) $('word').textContent = formatWord(braidSequence(crosses, braid.strands));
+  if (!moving) {
+    const text = formatWord(braidSequence(crosses, braid.strands));
+    if ($('word').textContent !== text) $('word').textContent = text;
+  }
 }
 
 function draw() {
@@ -654,16 +703,21 @@ function draw() {
 
 function updateCrossingControls() {
   const knotHasCrossings = mode === 'knot' && knots[knotSetting].word.length > 0;
-  $('dragHint').textContent = (mode === 'knot' && !knotHasCrossings
-    ? 'ひもの途中をドラッグして輪の形を変えられます。'
-    : showCrossings.checked
-    ? mode === 'braid'
-      ? lesson === 'hop'
-        ? 'ひもの途中をつかんで横にドラッグ。影がついた部分が持ち上がっています。'
-        : 'ひもの途中を別のひもの向こう側へ引くと交差が2つ増え、引き戻すと減ります。白丸は交差点の位置を動かします。'
-      : '白丸をつかむと、その交差点の周辺だけが動きます。'
-    : '交差点は固定されています。ひもの途中をドラッグして曲げられます。') +
-    'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
+  let hint = '交差点は固定されています。ひもの途中をドラッグして曲げられます。';
+  if (editingWord()) {
+    hint = '押した順に、上から下へ交差が入ります。ひもの途中をドラッグすると形を変えられます。';
+  } else if (mode === 'knot' && !knotHasCrossings) {
+    hint = 'ひもの途中をドラッグして輪の形を変えられます。';
+  } else if (showCrossings.checked) {
+    if (mode !== 'braid') {
+      hint = '白丸をつかむと、その交差点の周辺だけが動きます。';
+    } else if (lesson === 'hop') {
+      hint = 'ひもの途中をつかんで横にドラッグ。影がついた部分が持ち上がっています。';
+    } else {
+      hint = 'ひもの途中を別のひもの向こう側へ引くと交差が2つ増え、引き戻すと減ります。白丸は交差点の位置を動かします。';
+    }
+  }
+  $('dragHint').textContent = hint + 'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
   const middle = $('handles').children[1];
   middle.setAttribute('aria-label', knotHasCrossings
     ? '中央の交差点を動かす。矢印キーで移動'
@@ -671,10 +725,38 @@ function updateCrossingControls() {
   middle.toggleAttribute('hidden', knotHasCrossings && !showCrossings.checked);
 }
 
+function updateWordEditor() {
+  const enabled = editingWord();
+  $('wordEditor').hidden = !enabled;
+  $('word').setAttribute('aria-live', enabled ? 'polite' : 'off');
+  if (!enabled) return;
+
+  const generators = $('generators');
+  if (generators.dataset.strands !== strandSetting) {
+    generators.replaceChildren();
+    for (let i = 1; i < count(); i++) {
+      const pair = document.createElement('div');
+      pair.className = 'generator-pair';
+      for (const letter of [i, -i]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'secondary generator';
+        button.dataset.letter = String(letter);
+        button.textContent = formatLetter(letter);
+        pair.append(button);
+      }
+      generators.append(pair);
+    }
+    generators.dataset.strands = strandSetting;
+  }
+  $('undoLetter').disabled = !inputWord().length;
+  $('clearLetters').disabled = !inputWord().length;
+}
+
 function update() {
   $('example').textContent = mode === 'knot'
     ? knots[knotSetting].title
-    : (mode === 'braid' && lesson === 'hop' ? 'ひもを飛び越える' : titles[mode]);
+    : (!editingWord() && mode === 'braid' && lesson === 'hop' ? 'ひもを飛び越える' : titles[mode]);
   const options = activeWords();
   const current = options[phase === 1 ? 1 : 0];
   const shape = tracks(current);
@@ -692,11 +774,14 @@ function update() {
     for (let next = strand; !visited.has(next); next = shape.order[next]) visited.add(next);
   }
   $('components').textContent = mode === 'braid' ? count() : components;
-  $('explanation').textContent = mode === 'braid'
-    ? '両端は固定されています。交差の切れ目は、奥を通るひもを表します。'
-    : '図の右側で同じ位置にある上下の端を結んでいます。';
+  $('explanation').textContent = editingWord()
+    ? 'σᵢ では左のひもが手前、σᵢ⁻¹ では右のひもが手前を通ります。'
+    : mode === 'braid'
+      ? '両端は固定されています。交差の切れ目は、奥を通るひもを表します。'
+      : '図の右側で同じ位置にある上下の端を結んでいます。';
   updateCrossingControls();
-  $('relations').hidden = mode !== 'braid';
+  $('relations').hidden = mode !== 'braid' || editingWord();
+  updateWordEditor();
   $('closure').hidden = mode === 'braid';
   $('closureText').textContent = mode === 'knot'
     ? knots[knotSetting].description
@@ -709,7 +794,6 @@ function update() {
   $('apply').hidden = lesson === 'hop';
   $('apply').textContent = phase === 1 ? '逆向きに再生' : '連続変形を再生';
   $('apply').disabled = moving;
-  document.querySelector('[data-lesson="slide"]').disabled = strandSetting === '2';
   for (const button of document.querySelectorAll('[data-mode], [data-lesson]')) {
     button.setAttribute('aria-pressed', String(button.dataset.mode === mode || button.dataset.lesson === lesson));
   }
@@ -728,6 +812,8 @@ function reset() {
   cancelAnimationFrame(animation);
   moving = false;
   phase = 0;
+  samples = editingWord() ? Math.max(defaultSamples, 4 * inputWord().length) : defaultSamples;
+  sampleHeight = (bottomY - topY) / samples;
   hopFront = 0;
   deformation.length = 0;
   drag = null;
@@ -834,7 +920,7 @@ function move(center, dx, dy) {
   if (!distance || moving) return;
   $('tidyFeedback').hidden = true;
   const steps = Math.ceil(distance / 12);
-  const allowCrossings = Boolean(drawing.braid && showCrossings.checked);
+  const allowCrossings = Boolean(drawing.braid && showCrossings.checked && !editingWord());
   if (allowCrossings && lesson === 'hop' && !drawing.braid.crossings.length) {
     hopFront = center.strand;
     if (drag) drag.lift = true;
@@ -906,7 +992,7 @@ surface.addEventListener('pointerdown', event => {
     drag.slide = {step, slope, recorded:false, original:drawing.braid.strands[center.strand].map(({x}) => ({x})),
       crossings:drawing.braid.crossings};
   }
-  if (!center.crossing && drawing.braid && lesson === 'hop' && showCrossings.checked) {
+  if (!center.crossing && drawing.braid && !editingWord() && lesson === 'hop' && showCrossings.checked) {
     if (!drawing.braid.crossings.length) hopFront = center.strand;
     drag.lift = center.strand === hopFront;
     paintLiftedSpan();
@@ -973,25 +1059,32 @@ $('openSettings').addEventListener('click', () => {
 $('cancelSettings').addEventListener('click', () => settings.close());
 $('settingsForm').addEventListener('submit', event => {
   event.preventDefault();
-  const previousCount = braidCount();
-  const previousLesson = lesson;
+  const previousStrandSetting = strandSetting;
   const previousKnot = knotSetting;
   strandSetting = $('strandSetting').value;
   knotSetting = $('knotSetting').value;
-  if (strandSetting === '2' && lesson === 'slide') lesson = 'cancel';
   settings.close();
-  if ((mode === 'braid' && (braidCount() !== previousCount || lesson !== previousLesson)) ||
-      (mode === 'knot' && knotSetting !== previousKnot)) {
-    reset();
-  } else {
-    document.querySelector('[data-lesson="slide"]').disabled = strandSetting === '2';
-  }
+  if ((mode === 'braid' && strandSetting !== previousStrandSetting) ||
+      (mode === 'knot' && knotSetting !== previousKnot)) reset();
 });
+
+function changeInputWord(word) {
+  if (!editingWord()) return;
+  wordsByCount.set(strandSetting, word);
+  reset();
+}
+
+$('generators').addEventListener('click', event => {
+  const button = event.target.closest('button[data-letter]');
+  if (button) changeInputWord([...inputWord(), Number(button.dataset.letter)]);
+});
+$('undoLetter').addEventListener('click', () => changeInputWord(inputWord().slice(0, -1)));
+$('clearLetters').addEventListener('click', () => changeInputWord([]));
 
 $('tidy').addEventListener('click', tidy);
 $('reset').addEventListener('click', reset);
 $('apply').addEventListener('click', () => {
-  if (lesson === 'hop') return;
+  if (lesson === 'hop' || editingWord()) return;
   const start = phase;
   const end = 1 - start;
   const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1450;
