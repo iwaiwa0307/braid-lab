@@ -130,22 +130,7 @@ function falloff(distanceSquared) {
   return weight * weight;
 }
 
-function taper(value, {start, first, last, end}) {
-  if (value <= start || value >= end) return 0;
-  if (value < first) return (value - start) / (first - start);
-  if (value > last) return (end - value) / (end - last);
-  return 1;
-}
-
-function deform(point, {x, y, dx, dy, knot, anchors}) {
-  if (knot) {
-    // Each axis moves monotonically between fixed boundaries. The two
-    // shears move the crossing region together while preserving the curve.
-    const vertical = taper(point.y, knot.y);
-    point.x += dx * taper(point.x, knot.x) * vertical;
-    point.y += dy * vertical * taper(point.x, knot.shiftedX);
-    return;
-  }
+function deform(point, {x, y, dx, dy, anchors}) {
   const offsetX = point.x - x;
   const offsetY = point.y - y;
   const local = falloff(offsetX * offsetX + offsetY * offsetY);
@@ -162,22 +147,28 @@ function deform(point, {x, y, dx, dy, knot, anchors}) {
   point.y += dy * local * edge * freedom;
 }
 
-function deformStrand({strands, reference, mobility}, {x, y, dx, dy, strand}) {
+function deformStrand({strands, reference, mobility}, {x, y, dx, dy, strand, allowCrossings}) {
   const rope = strands[strand];
   const previous = rope.map(point => point.x);
   for (let i = 1; i < samples; i++) {
     const point = rope[i];
-    if (!mobility[strand][i]) continue;
+    const freedom = allowCrossings
+      ? smooth(Math.min(1, Math.min(i, samples - i) * sampleHeight / 24))
+      : mobility[strand][i];
     const distance = (previous[i] - x) ** 2 + (point.y - y) ** 2;
-    const weight = falloff(distance) * mobility[strand][i];
+    const weight = falloff(distance) * freedom;
     if (!weight) continue;
-    // All strands share the same sample heights. Reparameterize the selected
-    // strand vertically, then bound its x between its current neighbors.
+    // Reparameterize only the selected strand on the common height grid.
+    // Each strand has a fixed depth, so projected crossings can come and go.
     const source = Math.max(0, Math.min(samples, i - dy * weight / sampleHeight));
     const j = Math.min(samples - 1, Math.floor(source));
     const target = mix(previous[j], previous[j + 1], source - j) + dx * weight;
     let min = 16;
     let max = boardWidth - 16;
+    if (allowCrossings) {
+      point.x = Math.max(min, Math.min(max, target));
+      continue;
+    }
     for (let other = 0; other < strands.length; other++) {
       if (other === strand) continue;
       const gap = reference[other][i] - reference[strand][i];
@@ -204,14 +195,20 @@ function findCrossings(strands) {
   for (let a = 0; a < strands.length; a++) {
     for (let b = a + 1; b < strands.length; b++) {
       let previous = strands[a][0].x - strands[b][0].x;
+      let before = 0;
       let occurrence = 0;
       for (let i = 1; i <= samples; i++) {
         const gap = strands[a][i].x - strands[b][i].x;
-        if ((gap >= 0) !== (previous >= 0)) {
-          const sample = i - 1 + previous / (previous - gap);
-          crossings.push({a, b, occurrence:occurrence++, sample, segment:i});
+        // A touch without a change of sides is not a crossing.
+        if (Math.abs(gap) < 1e-7) continue;
+        if (Math.sign(gap) !== Math.sign(previous)) {
+          const sample = i - before === 1
+            ? before + previous / (previous - gap)
+            : (before + i) / 2;
+          crossings.push({a, b, occurrence:occurrence++, sample, before, segment:i});
         }
         previous = gap;
+        before = i;
       }
     }
   }
@@ -221,9 +218,11 @@ function findCrossings(strands) {
 function prepareBraid(braid) {
   const anchors = braid.strands.map(() => [0, samples]);
   braid.crossings = findCrossings(braid.strands);
-  for (const {a,b,segment} of braid.crossings) {
-    anchors[a].push(segment - 1, segment);
-    anchors[b].push(segment - 1, segment);
+  for (const {a,b,before,segment} of braid.crossings) {
+    for (let i = before; i <= segment; i++) {
+      anchors[a].push(i);
+      anchors[b].push(i);
+    }
   }
   braid.reference = braid.strands.map(rope => rope.map(point => point.x));
   braid.mobility = braid.strands.map((rope, strand) => rope.map((_, i) => {
@@ -273,8 +272,15 @@ function slideCrossing(strands, crossings, crossing, offset, original) {
 }
 
 function replayBraid(braid) {
-  prepareBraid(braid);
+  let refresh = true;
   for (const step of deformation) {
+    if (step.allowCrossings) {
+      deformStrand(braid, step);
+      refresh = true;
+      continue;
+    }
+    if (refresh) prepareBraid(braid);
+    refresh = false;
     if (!step.crossing) {
       deformStrand(braid, step);
       continue;
@@ -285,8 +291,9 @@ function replayBraid(braid) {
     if (!found) continue;
     const original = braid.strands[a].map(({x}) => ({x}));
     slideCrossing(braid.strands, braid.crossings, found, step.offset, original);
-    prepareBraid(braid);
+    refresh = true;
   }
+  if (refresh) prepareBraid(braid);
 }
 
 function element(kind, attrs, parent = $('diagram')) {
@@ -338,6 +345,20 @@ function paint() {
   });
 }
 
+function braidWord(crossings, strands) {
+  const order = strands.map((_, i) => i);
+  const letters = [];
+  for (const {a, b} of crossings.slice().sort((a, b) => a.sample - b.sample)) {
+    const first = order.indexOf(a);
+    const second = order.indexOf(b);
+    if (Math.abs(first - second) !== 1) return '交差が重なっています';
+    const position = Math.min(first, second);
+    letters.push((position === 0 ? 'σ₁' : 'σ₂') + (first > second ? '⁻¹' : ''));
+    [order[first], order[second]] = [order[second], order[first]];
+  }
+  return letters.join(' ') || 'e（単位元）';
+}
+
 function paintBraidCrossings() {
   const {braid, bridgeLayer} = drawing;
   bridgeLayer.replaceChildren();
@@ -354,6 +375,7 @@ function paintBraidCrossings() {
     drawing.frontRopes.unshift({points, strand:a, crossing});
   }
   $('crossings').textContent = crosses.length;
+  if (!moving) $('word').textContent = braidWord(crosses, braid.strands);
 }
 
 function draw() {
@@ -430,14 +452,14 @@ function draw() {
 function updateCrossingControls() {
   const knot = mode === 'knot';
   $('dragHint').textContent = (showCrossings.checked
-    ? knot
-      ? '白丸をドラッグして結び目を移動。ひもの途中をドラッグすると、その付近が曲がります。'
-      : '白丸をドラッグして交差点を移動。ひもの途中をドラッグすると、その付近が曲がります。'
+    ? mode === 'braid'
+      ? 'ひもの途中を別のひもの向こう側へ引くと交差が2つ増え、引き戻すと減ります。白丸は交差点の位置を動かします。'
+      : '白丸をつかむと、その交差点の周辺だけが動きます。'
     : '交差点は固定されています。ひもの途中をドラッグして曲げられます。') +
     'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
   const middle = $('handles').children[1];
   middle.setAttribute('aria-label', knot
-    ? '結び目を動かす。矢印キーで移動'
+    ? '中央の交差点を動かす。矢印キーで移動'
     : 'ひもの変形点 2。矢印キーで移動');
   middle.toggleAttribute('hidden', knot && !showCrossings.checked);
 }
@@ -527,7 +549,8 @@ function crossingPositions() {
       crossing
     }));
   }
-  return drawing.closedCrossings.map(({first, last, fraction}) => ({
+  return drawing.closedCrossings.map(({first, last, fraction}, closedIndex) => ({
+    closedIndex,
     x:mix(first.x, last.x, fraction),
     y:mix(first.y, last.y, fraction)
   }));
@@ -543,53 +566,12 @@ function paintCrossingDots() {
   }
 }
 
-function crossingAnchors() {
-  return crossingPositions().map(({x, y}, i) => ({
-    x, y, radius:1 + Math.max(...drawing.closedCrossings[i].support.map(point =>
-      Math.hypot(point.x - x, point.y - y)))
-  }));
-}
-
-function knotGesture() {
-  const centers = crossingPositions();
-  function range(axis, end) {
-    const values = centers.map(point => point[axis]);
-    const low = Math.min(...values);
-    const high = Math.max(...values);
-    return {start:0, first:Math.max(low - 24, low / 2),
-      last:Math.min(high + 24, (high + end) / 2), end};
-  }
-
-  // Keep the outer return arc fixed to the right of the knot's usual range.
-  const right = Math.min(boardWidth, Math.max(565, ...centers.map(point => point.x + 16)));
-  return {
-    x:range('x', right), y:range('y', boardHeight),
-    original:drawing.points.map(({x, y}) => ({x, y})),
-    step:null
-  };
-}
-
-function moveKnot(gesture, dx, dy) {
-  const {x, y, original} = gesture;
-  const clamp = (delta, axis) => Math.max(Math.min(0, axis.start + 8 - axis.first),
-    Math.min(Math.max(0, axis.end - 8 - axis.last), delta));
-  dx = clamp(dx, x);
-  dy = clamp(dy, y);
-  if (!gesture.step) {
-    if (!dx && !dy) return;
-    gesture.step = {};
-    deformation.push(gesture.step);
-  }
-  if (gesture.step.dx === dx && gesture.step.dy === dy) return;
-  Object.assign(gesture.step, {dx, dy, knot:{
-    x, y, shiftedX:{...x, first:x.first + dx, last:x.last + dx}
-  }});
-  drawing.points.forEach((point, i) => {
-    point.x = original[i].x;
-    point.y = original[i].y;
-    deform(point, gesture.step);
-  });
-  paint();
+function crossingAnchors(selected) {
+  return crossingPositions().filter(point => point.closedIndex !== selected)
+    .map(({x, y, closedIndex}) => ({
+      x, y, radius:1 + Math.max(...drawing.closedCrossings[closedIndex].support.map(point =>
+        Math.hypot(point.x - x, point.y - y)))
+    }));
 }
 
 function closestPoint(pointer, tolerance) {
@@ -603,7 +585,7 @@ function closestPoint(pointer, tolerance) {
     }
   }
   if (nearestCrossing) {
-    return showCrossings.checked ? {...nearestCrossing, knot:mode === 'knot'} : null;
+    return showCrossings.checked ? nearestCrossing : null;
   }
   if (drawing.braid) {
     // Hit the visible over-strand first where the two strands overlap.
@@ -628,9 +610,10 @@ function move(center, dx, dy) {
   const distance = Math.hypot(dx, dy);
   if (!distance || moving) return;
   const steps = Math.ceil(distance / 12);
-  const anchors = !drawing.braid && !showCrossings.checked ? crossingAnchors() : null;
+  const allowCrossings = Boolean(drawing.braid && showCrossings.checked);
+  const anchors = drawing.braid ? null : crossingAnchors(center.closedIndex);
   for (let i = 0; i < steps; i++) {
-    const step = {x:center.x, y:center.y, dx:dx / steps, dy:dy / steps, strand:center.strand, anchors};
+    const step = {x:center.x, y:center.y, dx:dx / steps, dy:dy / steps, strand:center.strand, anchors, allowCrossings};
     deformation.push(step);
     if (drawing.braid) {
       deformStrand(drawing.braid, step);
@@ -646,6 +629,7 @@ function move(center, dx, dy) {
       deform(center, step);
     }
   }
+  if (allowCrossings) prepareBraid(drawing.braid);
   paint();
 }
 
@@ -666,7 +650,7 @@ for (let i = 0; i < markers.length; i++) {
     if (!delta || drag) return;
     event.preventDefault();
     if (mode === 'knot' && i === 1) {
-      if (showCrossings.checked) moveKnot(knotGesture(), ...delta);
+      if (showCrossings.checked) move(crossingPositions()[1], ...delta);
     } else {
       const {x, y} = drawing.controls[i];
       move({x, y, strand:drawing.controlStrand}, ...delta);
@@ -680,7 +664,6 @@ surface.addEventListener('pointerdown', event => {
   event.preventDefault();
   surface.setPointerCapture(event.pointerId);
   drag = {id: event.pointerId, center, pointer: pointer(event)};
-  if (center.knot) drag.knot = knotGesture();
   if (center.crossing) {
     const crossing = center.crossing;
     const {a,b,sample} = crossing;
@@ -705,9 +688,7 @@ surface.addEventListener('pointermove', event => {
   const y = Math.max(0, Math.min(boardHeight, p.y));
   const dx = x - drag.pointer.x;
   const dy = y - drag.pointer.y;
-  if (drag.knot) {
-    moveKnot(drag.knot, dx, dy);
-  } else if (drag.slide) {
+  if (drag.slide) {
     const {step, slope, original, crossings} = drag.slide;
     const offset = (dx * slope + dy) / ((1 + slope * slope) * sampleHeight);
     step.offset = slideCrossing(drawing.braid.strands, crossings, step.crossing, offset, original);
