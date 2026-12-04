@@ -38,7 +38,8 @@ dialog::backdrop{background:#090d17c9}dialog h2{margin:0 0 16px;font-size:22px}
 .generator{min-width:47px;min-height:38px;padding:2px 6px;font-size:16px}
 .word-editor button:disabled{opacity:.45;cursor:default}
 @media(max-width:520px){.word-editor{padding-left:12px;padding-right:12px}}
-.crossing-dot:focus-visible{stroke:var(--mint);stroke-width:3}
+.crossing-dot:focus-visible{stroke-width:3}
+#changeCrossing:disabled{opacity:.48;cursor:default}
 </style>
 </head>
 <body>
@@ -86,6 +87,7 @@ dialog::backdrop{background:#090d17c9}dialog h2{margin:0 0 16px;font-size:22px}
 <h2 id="example"></h2>
 <div class="board-controls">
 <label class="crossing-toggle"><input id="showCrossings" type="checkbox" role="switch" checked><span>交差点の白丸</span></label>
+<button class="secondary" id="changeCrossing" type="button" disabled>上下を変更する</button>
 <button class="secondary" id="tidy">図を整える</button>
 <button class="secondary" id="reset">形を戻す</button>
 </div>
@@ -161,6 +163,7 @@ let moving = false;
 let animation = 0;
 let drag = null;
 let drawing;
+let selectedCrossing = null;
 let flippedBraidWord = null;
 let flippedClosedWord = null;
 
@@ -726,7 +729,7 @@ function updateCrossingControls() {
     }
   }
   if (showCrossings.checked && !(mode === 'knot' && !knotHasCrossings)) {
-    hint += '白丸はクリックやタップで上下を入れ替え、ドラッグで位置を動かせます。';
+    hint += '白丸を押して選び、「上下を変更する」で入れ替えます。ドラッグすると位置が動きます。';
   }
   $('dragHint').textContent = hint + 'キーボードでは Tab キーで変形点を選び、矢印キーで動かせます。';
   const middle = $('handles').children[1];
@@ -827,6 +830,7 @@ function reset() {
   cancelAnimationFrame(animation);
   moving = false;
   phase = 0;
+  selectedCrossing = null;
   samples = editingWord() ? Math.max(defaultSamples, 4 * inputWord().length) : defaultSamples;
   sampleHeight = (bottomY - topY) / samples;
   hopFront = 0;
@@ -924,26 +928,42 @@ function flipCrossing(point) {
   update();
 }
 
+function crossingKey({crossing, closedIndex}) {
+  return crossing
+    ? [crossing.a, crossing.b, crossing.occurrence].join(':')
+    : 'closed:' + closedIndex;
+}
+
+function selectCrossing(point) {
+  if (moving || drag || !showCrossings.checked) return;
+  selectedCrossing = crossingKey(point);
+  paintCrossingDots();
+}
+
 function paintCrossingDots() {
   const layer = $('crossingDots');
   const active = document.activeElement;
-  const previous = layer.contains(active) ? active.getAttribute('data-number') : null;
+  const previous = layer.contains(active) ? active.getAttribute('data-crossing-key') : null;
   layer.replaceChildren();
-  if (!showCrossings.checked) return;
-  const positions = crossingPositions().sort((a, b) => a.y - b.y || a.x - b.x);
+  const positions = showCrossings.checked ? crossingPositions().sort((a, b) => a.y - b.y || a.x - b.x) : [];
+  if (!positions.some(point => crossingKey(point) === selectedCrossing)) selectedCrossing = null;
+  $('changeCrossing').disabled = moving || selectedCrossing === null;
   positions.forEach((position, i) => {
     const {x, y} = position;
-    const number = String(i + 1);
-    const marker = element('circle', {cx:x, cy:y, r:8, fill:'none', stroke:'#fff',
-      'stroke-width':2, 'vector-effect':'non-scaling-stroke', class:'crossing-dot',
-      role:'button', tabindex:moving ? -1 : 0, 'data-number':number,
-      'aria-label':'交差点 ' + number + ' の上下を入れ替える'}, layer);
+    const key = crossingKey(position);
+    const selected = key === selectedCrossing;
+    const marker = element('circle', {cx:x, cy:y, r:8,
+      fill:selected ? '#ff646d' : 'none', 'fill-opacity':.23,
+      stroke:selected ? '#ff646d' : '#fff', 'stroke-width':2,
+      'vector-effect':'non-scaling-stroke', class:'crossing-dot',
+      role:'button', tabindex:moving ? -1 : 0, 'data-crossing-key':key,
+      'aria-label':'交差点 ' + (i + 1) + ' を選ぶ', 'aria-pressed':String(selected)}, layer);
     marker.addEventListener('keydown', event => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
-      if (!event.repeat) flipCrossing(position);
+      if (!event.repeat) selectCrossing(position);
     });
-    if (number === previous && !moving) marker.focus({preventScroll:true});
+    if (key === previous && !moving) marker.focus({preventScroll:true});
   });
 }
 
@@ -1015,7 +1035,10 @@ function move(center, dx, dy) {
       deform(center, step);
     }
   }
-  if (allowCrossings) prepareBraid(drawing.braid);
+  if (allowCrossings) {
+    selectedCrossing = null;
+    prepareBraid(drawing.braid);
+  }
   paint();
 }
 
@@ -1115,7 +1138,7 @@ for (const name of ['pointerup','pointercancel','lostpointercapture']) {
     const gesture = drag;
     drag = null;
     if (name === 'pointerup' && gesture.crossingTap && !pointerMoved(event, gesture)) {
-      flipCrossing(gesture.center);
+      selectCrossing(gesture.center);
     }
     paintLiftedSpan();
     surface.style.cursor = event.pointerType !== 'touch' && grabPoint(event) ? 'grab' : '';
@@ -1169,6 +1192,11 @@ $('generators').addEventListener('click', event => {
 $('undoLetter').addEventListener('click', () => changeInputWord(inputWord().slice(0, -1)));
 $('clearLetters').addEventListener('click', () => changeInputWord([]));
 
+$('changeCrossing').addEventListener('click', () => {
+  if (selectedCrossing === null) return;
+  const point = crossingPositions().find(position => crossingKey(position) === selectedCrossing);
+  if (point) flipCrossing(point);
+});
 $('tidy').addEventListener('click', tidy);
 $('reset').addEventListener('click', reset);
 $('apply').addEventListener('click', () => {
@@ -1180,6 +1208,8 @@ $('apply').addEventListener('click', () => {
   const beginning = performance.now();
   moving = true;
   drag = null;
+  selectedCrossing = null;
+  paintCrossingDots();
   surface.style.cursor = '';
   $('word').textContent = '変形中';
   $('apply').disabled = true;
