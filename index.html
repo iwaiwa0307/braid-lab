@@ -69,7 +69,6 @@ dialog::backdrop{background:#090d17c9}dialog h2{margin:0 0 16px;font-size:22px}
 <span class="select-wrap">
 <select id="knotSetting">
 <option value="trefoil">三葉結び目</option>
-<option value="trefoilR3">三葉結び目（RIIIの練習）</option>
 <option value="figureEight">8の字結び目</option>
 <option value="unknot">自明な結び目（ほどけた輪）</option>
 </select>
@@ -144,12 +143,8 @@ const titles = {braid: '組みひもの変形', link: 'ホップリンク'};
 const words = {slide: [[1, 2, 1], [2, 1, 2]], cancel: [[1, -1], []], hop: [[]], link: [[1, 1]]};
 const knots = {
   trefoil: {
-    title:'三葉結び目', strands:2, word:[1, 1, 1],
-    description:'交差が３つある２本の組みひもを閉じると、１本の輪ができて三葉結び目になります。'
-  },
-  trefoilR3: {
-    title:'三葉結び目（RIIIの練習）', strands:3, word:[1, 2, 1, 1],
-    description:'上から3つの交差でRIIIを試せます。交差点表示をオンにして、左上から伸びるひもの最初の交差と次の交差の間をつかみ、左へドラッグします。'
+    title:'三葉結び目', strands:3, word:[1, 2, 1, 1],
+    description:'RIIIを試すには、左上から伸びるひもの最初と次の白丸の間をつかみ、左へドラッグします。変形後は、同じひもの交差の間を右へ引くと元に戻ります。'
   },
   figureEight: {
     title:'8の字結び目', strands:3, word:[1, -2, 1, -2],
