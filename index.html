@@ -69,6 +69,7 @@ dialog::backdrop{background:#090d17c9}dialog h2{margin:0 0 16px;font-size:22px}
 <span class="select-wrap">
 <select id="knotSetting">
 <option value="trefoil">三葉結び目</option>
+<option value="trefoilR3">三葉結び目（RIIIの練習）</option>
 <option value="figureEight">8の字結び目</option>
 <option value="unknot">自明な結び目（ほどけた輪）</option>
 </select>
@@ -145,6 +146,10 @@ const knots = {
   trefoil: {
     title:'三葉結び目', strands:2, word:[1, 1, 1],
     description:'交差が３つある２本の組みひもを閉じると、１本の輪ができて三葉結び目になります。'
+  },
+  trefoilR3: {
+    title:'三葉結び目（RIIIの練習）', strands:3, word:[1, 2, 1, 1],
+    description:'上から3つの交差でRIIIを試せます。交差点表示をオンにして、左上から伸びるひもの最初の交差と次の交差の間をつかみ、左へドラッグします。'
   },
   figureEight: {
     title:'8の字結び目', strands:3, word:[1, -2, 1, -2],
@@ -1227,10 +1232,58 @@ function reduceInversePairs(word) {
   return reduced.join(',');
 }
 
+function crossingPair({a, b}) {
+  return a + ':' + b;
+}
+
+function beginTriangleSpan(center, model, height) {
+  if (mode !== 'knot' || model.strands.length < 3) return null;
+  const crossings = model.crossings;
+  for (let i = 0; i + 2 < crossings.length; i++) {
+    const triple = crossings.slice(i, i + 3);
+    if (new Set(triple.flatMap(({a, b}) => [a, b])).size !== 3 ||
+        new Set(triple.map(crossingPair)).size !== 3) continue;
+    const moving = triple.filter(({a, b}) => a === center.strand || b === center.strand);
+    if (moving.length !== 2 || height <= moving[0].sample || height >= moving[1].sample) continue;
+    const under = overStrand(moving[0]) !== center.strand;
+    if ((overStrand(moving[1]) !== center.strand) !== under) continue;
+
+    const low = crossings[i - 1]?.segment ?? 0;
+    const high = crossings[i + 3]?.before ?? samples;
+    const pairs = triple.map(crossingPair);
+    const stationary = triple.find(crossing => !moving.includes(crossing));
+    return {
+      low, high, y:center.y, strand:center.strand, under,
+      original:model.strands[center.strand].map(({x}) => ({x})),
+      triangle:{
+        index:i, pairs, count:crossings.length,
+        source:moving.map(crossing => crossing.sample),
+        destination:stationary.sample,
+        direction:Math.sign(xAt(model.strands[center.strand], moving[1].sample) -
+          xAt(model.strands[center.strand], moving[0].sample)),
+        overs:new Map(triple.map(crossing => [crossingPair(crossing), overStrand(crossing)]))
+      },
+      fixed:new Map(crossings.filter(crossing => !triple.includes(crossing))
+        .map(c => [crossingPair(c) + ':' + c.sample, overStrand(c)]))
+    };
+  }
+  return null;
+}
+
+function triangleOrderIsValid(crossings, {index, pairs, count}) {
+  if (crossings.length !== count) return false;
+  const order = crossings.slice().sort((a, b) => a.sample - b.sample)
+    .slice(index, index + 3).map(crossingPair);
+  return order.every((pair, i) => pair === pairs[i]) ||
+    order.every((pair, i) => pair === pairs[2 - i]);
+}
+
 function beginWordSpan(center) {
   const braid = drawing.braid ?? drawing.closed;
   const height = (center.y - topY) / sampleHeight;
   const crossings = braid.crossings;
+  const triangle = beginTriangleSpan(center, braid, height);
+  if (triangle) return triangle;
   const next = crossings.filter(c => c.sample <= height).length;
   const above = crossings[next - 1];
   const below = crossings[next];
@@ -1258,25 +1311,58 @@ function beginWordSpan(center) {
     original:braid.strands[center.strand].map(({x}) => ({x}))};
 }
 
+function triangleSource(span, dx) {
+  const {source, destination, direction} = span.triangle;
+  const toLater = dx * direction < 0;
+  const edge = toLater ? span.high : span.low;
+  const progress = Math.min(1, Math.abs(dx) / 145);
+  const targets = [
+    span.low,
+    mix(destination, edge, toLater ? .08 : .85),
+    mix(destination, edge, toLater ? .85 : .08),
+    span.high
+  ];
+  const half = (source[1] - source[0]) / 2;
+  const start = Math.max(span.low + .01, source[0] - half);
+  const end = Math.min(span.high - .01, source[1] + half);
+  targets[1] = mix(start, targets[1], progress);
+  targets[2] = mix(end, targets[2], progress);
+  const original = [span.low, start, end, span.high];
+  return i => {
+    const row = i < targets[1] ? 0 : i < targets[2] ? 1 : 2;
+    return mix(original[row], original[row + 1],
+      (i - targets[row]) / (targets[row + 1] - targets[row]));
+  };
+}
+
 function moveWordSpan(span, dx, dy) {
   const braid = drawing.braid ?? drawing.closed;
   const rope = braid.strands[span.strand];
   const previous = rope.map(point => point.x);
+  const source = span.triangle && triangleSource(span, dx);
   for (let i = span.low + 1; i < span.high; i++) {
     const distance = Math.min(i - span.low, span.high - i) * sampleHeight;
     const weight = falloff((rope[i].y - span.y) ** 2) * smooth(Math.min(1, distance / 24));
     const from = Math.max(span.low, Math.min(span.high, i - dy * weight / sampleHeight));
     const right = Math.min(boardWidth - 16, braid.rightLimits?.[i] ?? boardWidth);
-    rope[i].x = Math.max(16, Math.min(right, xAt(span.original, from) + dx * weight));
+    const x = source
+      ? xAt(span.original, source(i)) + 18 * Math.max(-1, Math.min(1, dx / 145)) *
+        smooth(Math.min(1, distance / 24))
+      : xAt(span.original, from) + dx * weight;
+    rope[i].x = Math.max(16, Math.min(right, x));
   }
   const crossings = findCrossings(braid.strands);
   for (const crossing of crossings) {
     const key = crossing.a + ':' + crossing.b + ':' + crossing.sample;
     const other = crossing.a === span.strand ? crossing.b : crossing.a;
-    crossing.over = span.fixed.get(key) ?? (span.under ? other : span.strand);
+    crossing.over = span.fixed.get(key) ?? span.triangle?.overs.get(crossingPair(crossing))
+      ?? (span.under ? other : span.strand);
   }
   const word = braidSequence(crossings, braid.strands);
-  if (!word || (drawing.closed && reduceInversePairs(word) !== span.reduced)) {
+  const valid = span.triangle
+    ? triangleOrderIsValid(crossings, span.triangle)
+    : !drawing.closed || (word && reduceInversePairs(word) === span.reduced);
+  if (!word || !valid) {
     rope.forEach((point, i) => { point.x = previous[i]; });
     return;
   }
