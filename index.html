@@ -168,6 +168,7 @@ let drawing;
 let selectedCrossing = null;
 let flippedBraidWord = null;
 let flippedClosedWord = null;
+let deformedClosedWord = null;
 
 function editingWord() {
   return mode === 'braid' && strandSetting !== 'example';
@@ -212,7 +213,7 @@ function closedExampleWord() {
 }
 
 function activeWords() {
-  if (mode !== 'braid') return [flippedClosedWord ?? closedExampleWord()];
+  if (mode !== 'braid') return [deformedClosedWord ?? flippedClosedWord ?? closedExampleWord()];
   return editingWord() ? [inputWord()] : words[lesson];
 }
 
@@ -589,7 +590,8 @@ function paintLiftedSpan() {
   const margin = 39 / sampleHeight;
   const start = Math.max(drag.wordSpan?.low ?? 0, Math.floor(center - margin));
   const end = Math.min(drag.wordSpan?.high ?? samples, Math.ceil(center + margin));
-  const points = drawing.braid.strands[strand].slice(start, end + 1);
+  const model = drawing.braid ?? drawing.closed;
+  const points = model.strands[strand].slice(start, end + 1);
   const d = polyline(points);
   const shadow = stroke('#080a11', 10, layer);
   shadow.setAttribute('d', d);
@@ -945,7 +947,9 @@ function update() {
     ? 'σᵢ では左のひもが手前、σᵢ⁻¹ では右のひもが手前を通ります。'
     : mode === 'braid'
       ? '両端は固定されています。交差の切れ目は、奥を通るひもを表します。'
-      : '図の右側で同じ位置にある上下の端を結んでいます。';
+      : mode === 'knot' && count() > 1
+        ? '交差点表示をオンにして、交差点から離れたひもを横に引くと、別の部分の手前を通せます。'
+        : '図の右側で同じ位置にある上下の端を結んでいます。';
   updateCrossingControls();
   $('relations').hidden = mode !== 'braid' || editingWord();
   updateWordEditor();
@@ -987,6 +991,7 @@ function reset() {
   hopFront = 0;
   flippedBraidWord = null;
   flippedClosedWord = null;
+  deformedClosedWord = null;
   deformation.length = 0;
   drawing = null;
   drag = null;
@@ -1084,7 +1089,8 @@ function flipCrossing(point) {
   const word = activeWords()[0].slice();
   word[crossing.row] *= -1;
   const original = closedExampleWord();
-  flippedClosedWord = word.every((n, i) => n === original[i]) ? null : word;
+  deformedClosedWord = null;
+  flippedClosedWord = word.length === original.length && word.every((n, i) => n === original[i]) ? null : word;
   update();
 }
 
@@ -1212,11 +1218,20 @@ function move(center, dx, dy) {
   paint();
 }
 
+function reduceInversePairs(word) {
+  const reduced = [];
+  for (const letter of word) {
+    if (reduced.at(-1) === -letter) reduced.pop();
+    else reduced.push(letter);
+  }
+  return reduced.join(',');
+}
+
 function beginWordSpan(center) {
-  const braid = drawing.braid;
+  const braid = drawing.braid ?? drawing.closed;
   const height = (center.y - topY) / sampleHeight;
   const crossings = braid.crossings;
-  const next = crossings.findIndex(c => c.sample > height);
+  const next = crossings.filter(c => c.sample <= height).length;
   const above = crossings[next - 1];
   const below = crossings[next];
   const under = Boolean(above && below && above.a === below.a && above.b === below.b &&
@@ -1239,18 +1254,20 @@ function beginWordSpan(center) {
   const fixed = new Map(crossings.filter(c => c.sample <= low || c.sample >= high)
     .map(c => [c.a + ':' + c.b + ':' + c.sample, overStrand(c)]));
   return {low, high, y:center.y, strand:center.strand, under, fixed,
+    reduced: drawing.closed ? reduceInversePairs(activeWords()[0]) : null,
     original:braid.strands[center.strand].map(({x}) => ({x}))};
 }
 
 function moveWordSpan(span, dx, dy) {
-  const braid = drawing.braid;
+  const braid = drawing.braid ?? drawing.closed;
   const rope = braid.strands[span.strand];
   const previous = rope.map(point => point.x);
   for (let i = span.low + 1; i < span.high; i++) {
     const distance = Math.min(i - span.low, span.high - i) * sampleHeight;
     const weight = falloff((rope[i].y - span.y) ** 2) * smooth(Math.min(1, distance / 24));
     const from = Math.max(span.low, Math.min(span.high, i - dy * weight / sampleHeight));
-    rope[i].x = Math.max(16, Math.min(boardWidth - 16, xAt(span.original, from) + dx * weight));
+    const right = Math.min(boardWidth - 16, braid.rightLimits?.[i] ?? boardWidth);
+    rope[i].x = Math.max(16, Math.min(right, xAt(span.original, from) + dx * weight));
   }
   const crossings = findCrossings(braid.strands);
   for (const crossing of crossings) {
@@ -1259,11 +1276,17 @@ function moveWordSpan(span, dx, dy) {
     crossing.over = span.fixed.get(key) ?? (span.under ? other : span.strand);
   }
   const word = braidSequence(crossings, braid.strands);
-  if (!word) {
+  if (!word || (drawing.closed && reduceInversePairs(word) !== span.reduced)) {
     rope.forEach((point, i) => { point.x = previous[i]; });
     return;
   }
-  wordsByCount.set(strandSetting, word);
+  if (drawing.closed) {
+    deformedClosedWord = word;
+    braid.overs = tracks(word).overs;
+    $('word').textContent = formatWord(word);
+  } else {
+    wordsByCount.set(strandSetting, word);
+  }
   selectedCrossing = null;
   deformation.length = 0;
   drag.center.y = Math.max(topY + span.low * sampleHeight,
@@ -1340,7 +1363,8 @@ surface.addEventListener('pointerdown', event => {
     startX:event.clientX, startY:event.clientY
   };
   if (center.crossing) drag.slide = beginCrossingSlide(center);
-  if (!center.crossing && editingWord() && showCrossings.checked) {
+  const canHop = editingWord() || (mode === 'knot' && drawing.closed.strands.length > 1);
+  if (!center.crossing && center.strand !== undefined && canHop && showCrossings.checked) {
     drag.wordSpan = beginWordSpan(center);
     drag.lift = Boolean(drag.wordSpan && !drag.wordSpan.under);
     paintLiftedSpan();
