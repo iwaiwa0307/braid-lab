@@ -1413,6 +1413,7 @@ for (const button of document.querySelectorAll('[data-lesson]')) {
 }
 const settings = $('diagramSettings');
 $('openSettings').addEventListener('click', () => {
+  $('knotSetting').closest('label').hidden = mode === 'braid';
   $('strandSetting').value = strandSetting;
   $('knotSetting').value = knotSetting;
   settings.showModal();
